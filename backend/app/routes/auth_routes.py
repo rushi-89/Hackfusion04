@@ -1,9 +1,5 @@
-import base64
 import hashlib
-from io import BytesIO
 
-import qrcode
-from qrcode.image.svg import SvgPathImage
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,19 +12,10 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import (
     get_current_user,
-    get_mfa_pending_user,
-    get_mfa_setup_user,
 )
 from app.models.role_profiles import Citizen, DepartmentAdmin, Officer
 from app.models.user import User
-from app.models.user_security import StaffInvitation, UserMFA
-from app.security.mfa import (
-    build_provisioning_uri,
-    decrypt_totp_secret,
-    encrypt_totp_secret,
-    generate_totp_secret,
-    verify_totp_code,
-)
+from app.models.user_security import StaffInvitation
 from app.security.passwords import hash_password, verify_password
 from app.security.tokens import create_token
 
@@ -37,8 +24,6 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 STAFF_ROLES = {"department_admin", "officer", "system_admin"}
 ACCESS_TOKEN_HOURS = 8
-MFA_TOKEN_MINUTES = 5
-MFA_SETUP_TOKEN_MINUTES = 15
 
 
 class GoogleAuthRequest(BaseModel):
@@ -55,10 +40,6 @@ class StaffLoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=1024)
     expected_role: Literal["system_admin", "department_admin", "officer"]
-
-
-class MFACodeRequest(BaseModel):
-    code: str = Field(min_length=6, max_length=32)
 
 
 def _user_response(user: User, db: Session) -> dict:
@@ -90,28 +71,8 @@ def _issue_access_token(user: User) -> str:
     )
 
 
-def _issue_temporary_token(user: User, purpose: str) -> str:
-    minutes = MFA_SETUP_TOKEN_MINUTES if purpose == "mfa_setup" else MFA_TOKEN_MINUTES
-    return create_token(
-        user_id=user.id,
-        email=user.email,
-        role=user.role,
-        purpose=purpose,
-        expires_in=timedelta(minutes=minutes),
-    )
-
-
 def _activation_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def _mfa_setup_required(user: User) -> dict:
-    return {
-        "mfa_setup_required": True,
-        "mfa_setup_token": _issue_temporary_token(user, "mfa_setup"),
-        "role": user.role,
-        "token_type": "bearer",
-    }
 
 
 def _access_response(user: User, db: Session) -> dict:
@@ -220,7 +181,7 @@ def activate_staff_account(
     payload: StaffActivationRequest,
     db: Session = Depends(get_db),
 ):
-    """Accept a one-time invitation, set a password and begin MFA enrollment."""
+    """Accept a one-time invitation and activate the staff account."""
     if payload.password != payload.confirm_password:
         raise HTTPException(status_code=400, detail="Passwords do not match.")
 
@@ -244,22 +205,10 @@ def activate_staff_account(
     if not user or user.role not in STAFF_ROLES:
         raise HTTPException(status_code=400, detail="Staff account is unavailable.")
 
-    mfa_record = db.query(UserMFA).filter(
-        UserMFA.user_id == user.id
-    ).first()
-    if mfa_record and mfa_record.is_enabled:
-        raise HTTPException(
-            status_code=409,
-            detail="MFA is already configured for this account.",
-        )
-
     try:
         user.hashed_password = hash_password(payload.password)
         user.is_active = True
         invitation.accepted_at = now
-
-        if not mfa_record:
-            db.add(UserMFA(user_id=user.id))
 
         db.commit()
     except ValueError as exc:
@@ -269,12 +218,12 @@ def activate_staff_account(
         db.rollback()
         raise HTTPException(status_code=500, detail="Unable to activate staff account.")
 
-    return _mfa_setup_required(user)
+    return _access_response(user, db)
 
 
 @router.post("/staff/login")
 def staff_login(payload: StaffLoginRequest, db: Session = Depends(get_db)):
-    """Password step for department admins, officers and system admins."""
+    """Authenticate staff accounts using email and password."""
     email = str(payload.email).lower().strip()
     user = db.query(User).filter(User.email == email).first()
 
@@ -289,148 +238,4 @@ def staff_login(payload: StaffLoginRequest, db: Session = Depends(get_db)):
             detail="Invalid email or password.",
         )
 
-    # System Admin accounts use password-only login. Department Admins and
-    # Officers continue to require MFA.
-    if user.role == "system_admin":
-        return _access_response(user, db)
-
-    mfa_record = db.query(UserMFA).filter(
-        UserMFA.user_id == user.id
-    ).first()
-
-    if not mfa_record or not mfa_record.is_enabled:
-        return _mfa_setup_required(user)
-
-    return {
-        "mfa_required": True,
-        "mfa_token": _issue_temporary_token(user, "mfa_pending"),
-        "token_type": "bearer",
-    }
-
-
-@router.post("/staff/mfa/setup")
-def setup_staff_mfa(
-    current_user: User = Depends(get_mfa_setup_user),
-    db: Session = Depends(get_db),
-):
-    """Generate an encrypted TOTP secret and return its authenticator URI."""
-    mfa_record = db.query(UserMFA).filter(
-        UserMFA.user_id == current_user.id
-    ).first()
-
-    if not mfa_record:
-        mfa_record = UserMFA(user_id=current_user.id)
-        db.add(mfa_record)
-
-    if mfa_record.is_enabled:
-        raise HTTPException(
-            status_code=409,
-            detail="MFA is already enabled. Contact the system administrator to reset it.",
-        )
-
-    secret = generate_totp_secret()
-    try:
-        mfa_record.secret_ciphertext = encrypt_totp_secret(secret)
-        mfa_record.confirmed_at = None
-        db.commit()
-    except RuntimeError:
-        db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="MFA encryption is not configured on the server.",
-        )
-
-    provisioning_uri = build_provisioning_uri(secret, current_user.email)
-    qr_buffer = BytesIO()
-    qr_image = qrcode.make(provisioning_uri, image_factory=SvgPathImage)
-    qr_image.save(qr_buffer)
-    qr_code_data_url = "data:image/svg+xml;base64," + base64.b64encode(
-        qr_buffer.getvalue()
-    ).decode("ascii")
-
-    return {
-        "provisioning_uri": provisioning_uri,
-        "qr_code_data_url": qr_code_data_url,
-        "message": "Scan this QR code with an authenticator app, then verify a six-digit code.",
-    }
-
-
-@router.post("/staff/mfa/confirm")
-def confirm_staff_mfa(
-    payload: MFACodeRequest,
-    current_user: User = Depends(get_mfa_setup_user),
-    db: Session = Depends(get_db),
-):
-    """Confirm authenticator enrollment and activate the session."""
-    mfa_record = db.query(UserMFA).filter(
-        UserMFA.user_id == current_user.id
-    ).first()
-
-    if not mfa_record or not mfa_record.secret_ciphertext:
-        raise HTTPException(status_code=400, detail="Start MFA enrollment first.")
-
-    if mfa_record.is_enabled:
-        raise HTTPException(status_code=409, detail="MFA is already enabled.")
-
-    try:
-        secret = decrypt_totp_secret(mfa_record.secret_ciphertext)
-    except RuntimeError:
-        raise HTTPException(
-            status_code=500,
-            detail="MFA encryption configuration is invalid.",
-        )
-
-    if not verify_totp_code(secret, payload.code):
-        raise HTTPException(status_code=400, detail="Invalid authenticator code.")
-
-    now = datetime.now(timezone.utc)
-
-    try:
-        mfa_record.is_enabled = True
-        mfa_record.confirmed_at = now
-        mfa_record.last_verified_at = now
-        db.commit()
-        db.refresh(current_user)
-    except Exception:
-        db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to complete MFA enrollment.",
-        )
-
-    return _access_response(current_user, db)
-
-
-@router.post("/staff/mfa/verify")
-def verify_staff_mfa(
-    payload: MFACodeRequest,
-    current_user: User = Depends(get_mfa_pending_user),
-    db: Session = Depends(get_db),
-):
-    """Verify the authenticator TOTP code after password login."""
-    mfa_record = db.query(UserMFA).filter(
-        UserMFA.user_id == current_user.id
-    ).first()
-
-    if (
-        not mfa_record
-        or not mfa_record.is_enabled
-        or not mfa_record.secret_ciphertext
-    ):
-        raise HTTPException(status_code=403, detail="MFA is not enabled.")
-
-    try:
-        secret = decrypt_totp_secret(mfa_record.secret_ciphertext)
-    except RuntimeError:
-        raise HTTPException(
-            status_code=500,
-            detail="MFA encryption configuration is invalid.",
-        )
-
-    if not verify_totp_code(secret, payload.code):
-        raise HTTPException(status_code=401, detail="Invalid authenticator code.")
-
-    mfa_record.last_verified_at = datetime.now(timezone.utc)
-    db.commit()
-
-    return _access_response(current_user, db)
+    return _access_response(user, db)
