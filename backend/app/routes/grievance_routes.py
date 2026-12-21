@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from rapidfuzz import fuzz
 
 from app.ai.pipeline import grievance_pipeline
@@ -86,7 +87,16 @@ def support_existing_grievance(grievance_id: int, data: GrievanceCreate, db: Ses
         raise HTTPException(status_code=409, detail="You have already supported this grievance.")
     db.add(GrievanceSupporter(grievance_id=grievance.id, citizen_id=current_user.id))
     db.add(Notification(user_id=grievance.citizen_id, grievance_id=grievance.id, type="status", title="More citizens support your grievance", message=f"Another citizen has supported grievance #{grievance.id}."))
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # The unique (grievance_id, citizen_id) constraint is the final guard
+        # against two simultaneous support requests from the same citizen.
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="You have already supported this grievance.",
+        ) from exc
     count = db.query(GrievanceSupporter.id).filter(GrievanceSupporter.grievance_id == grievance.id).count()
     return {"success": True, "grievance_id": grievance.id, "supporter_count": count + 1, "message": "Your support has been added to this community grievance."}
 
