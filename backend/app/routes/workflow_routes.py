@@ -270,7 +270,13 @@ def assign_grievance(
         raise HTTPException(status_code=403, detail="Only department admins can assign grievance work.")
 
     department_id = _department_id_for_admin(db, current_user)
-    grievance = _get_grievance(db, grievance_id)
+    # Serialize assignment attempts for this grievance so concurrent admins cannot
+    # both pass the status check and overwrite each other's assignment.
+    grievance = db.query(Grievance).filter(
+        Grievance.id == grievance_id
+    ).with_for_update().first()
+    if not grievance:
+        raise HTTPException(status_code=404, detail="Grievance not found.")
     if grievance.department_id != department_id:
         raise HTTPException(status_code=404, detail="Grievance not found in your department.")
     if grievance.status not in {"submitted", "assigned"}:
@@ -292,7 +298,7 @@ def assign_grievance(
     resolution = db.query(Resolution).filter(
         Resolution.grievance_id == grievance.id
     ).first()
-    if resolution and resolution.status in {"in_progress", "awaiting_citizen", "resolved"}:
+    if resolution and resolution.status in {"in_progress", "awaiting_department", "awaiting_citizen", "resolved"}:
         raise HTTPException(status_code=409, detail="Work has already started. This task cannot be reassigned.")
 
     previous_officer_id = resolution.assigned_officer_id if resolution else None
