@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -412,8 +413,15 @@ def upload_resolution_photo(
         photo.file_data = file_data
         photo.uploaded_by_user_id = current_user.id
         photo.uploaded_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(photo)
+    try:
+        db.commit()
+        db.refresh(photo)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="A proof photo of this type was uploaded at the same time. Refresh and try again.",
+        ) from exc
     return {
         "id": photo.id,
         "photo_type": photo.photo_type,
