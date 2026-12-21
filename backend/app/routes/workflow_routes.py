@@ -346,7 +346,11 @@ def start_resolution_work(
     current_user: User = Depends(get_current_user),
 ):
     grievance = _get_grievance(db, grievance_id)
-    resolution = _get_resolution(db, grievance_id)
+    resolution = db.query(Resolution).filter(
+        Resolution.grievance_id == grievance.id
+    ).with_for_update().first()
+    if not resolution:
+        raise HTTPException(status_code=404, detail="Resolution not found.")
     _require_assigned_officer(current_user, grievance, resolution)
     if resolution.status != "assigned":
         raise HTTPException(status_code=409, detail="This task is not waiting to be started.")
@@ -431,7 +435,11 @@ def complete_resolution(
     current_user: User = Depends(get_current_user),
 ):
     grievance = _get_grievance(db, grievance_id)
-    resolution = _get_resolution(db, grievance_id)
+    resolution = db.query(Resolution).filter(
+        Resolution.grievance_id == grievance.id
+    ).with_for_update().first()
+    if not resolution:
+        raise HTTPException(status_code=404, detail="Resolution not found.")
     _require_assigned_officer(current_user, grievance, resolution)
     if resolution.status != "in_progress" or not resolution.start_at:
         raise HTTPException(status_code=409, detail="Start the task before submitting completion.")
