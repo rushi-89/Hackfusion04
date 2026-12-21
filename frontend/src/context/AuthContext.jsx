@@ -81,6 +81,23 @@ export function AuthProvider({ children }) {
         return persistLogin(response.data);
     }, [persistLogin]);
 
+    const citizenEmailLogin = useCallback(async ({ email, password }) => {
+        const response = await api.post("/api/auth/citizen/email/login", { email, password });
+        return persistLogin(response.data);
+    }, [persistLogin]);
+
+    const requestCitizenEmailCode = useCallback(async (email) => {
+        const response = await api.post("/api/auth/citizen/email/request-code", { email });
+        return response.data;
+    }, []);
+
+    const verifyCitizenEmailCode = useCallback(async ({ email, code, password, fullName }) => {
+        const response = await api.post("/api/auth/citizen/email/verify", {
+            email, code, password, full_name: fullName || undefined,
+        });
+        return persistLogin(response.data);
+    }, [persistLogin]);
+
     const staffLogin = useCallback(async ({ email, password, expectedRole }) => {
         const response = await api.post("/api/auth/staff/login", {
             email,
@@ -149,13 +166,16 @@ export function AuthProvider({ children }) {
             isLoading,
             logout,
             googleLogin,
+            citizenEmailLogin,
+            requestCitizenEmailCode,
+            verifyCitizenEmailCode,
             staffLogin,
             activateStaffAccount,
             setupStaffMfa,
             confirmStaffMfa,
             verifyStaffMfa,
         }),
-        [user, isLoading, logout, googleLogin, staffLogin, activateStaffAccount, setupStaffMfa, confirmStaffMfa, verifyStaffMfa]
+        [user, isLoading, logout, googleLogin, citizenEmailLogin, requestCitizenEmailCode, verifyCitizenEmailCode, staffLogin, activateStaffAccount, setupStaffMfa, confirmStaffMfa, verifyStaffMfa]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
