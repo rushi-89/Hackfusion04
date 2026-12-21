@@ -466,7 +466,12 @@ def approve_resolution(
     grievance = _get_grievance(db, grievance_id)
     if grievance.department_id != department_id:
         raise HTTPException(status_code=404, detail="Grievance not found in your department.")
-    resolution = _get_resolution(db, grievance_id)
+    # Serialize approvals to prevent duplicate state transitions and notifications.
+    resolution = db.query(Resolution).filter(
+        Resolution.grievance_id == grievance.id
+    ).with_for_update().first()
+    if not resolution:
+        raise HTTPException(status_code=404, detail="Resolution not found.")
     if resolution.status != "awaiting_department":
         raise HTTPException(status_code=409, detail="This resolution is not waiting for department approval.")
     resolution.department_approved_at = datetime.now(timezone.utc)
