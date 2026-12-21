@@ -99,8 +99,8 @@ function AdminDashboard() {
                     ) : (
                         <>
                             <Notice tone="warn" className="mb-4">
-                                Compliance can&apos;t be calculated: the grievance API doesn&apos;t return
-                                submission timestamps yet. Policy targets are shown instead.
+                                Compliance can&apos;t be calculated because one or more cases are missing a valid
+                                creation timestamp or category SLA. Policy targets are shown instead.
                             </Notice>
                             <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
                                 Avg. SLA target (days)
