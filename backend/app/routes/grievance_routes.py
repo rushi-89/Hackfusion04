@@ -109,12 +109,37 @@ def create_grievance(
         "errors": [],
         "audit_actions": [],
     }
-    try:
-        state = grievance_pipeline(state)
-    except Exception as exc:
-        state.setdefault("errors", []).append(f"AI pipeline error: {exc}")
-        state["requires_human_review"] = True
-        state["category_match_status"] = "error"
+
+    # A citizen may choose a category from the official master. Validate the
+    # code server-side and still run policy checks before department routing.
+    if grievance_data.category_code:
+        selected_category = db.query(GrievanceCategory).filter(
+            GrievanceCategory.category_code == grievance_data.category_code.strip().upper()
+        ).first()
+        if not selected_category:
+            raise HTTPException(status_code=422, detail="Please select a valid grievance category.")
+        state["category_code"] = selected_category.category_code
+        state["ai_category"] = f"{selected_category.category} / {selected_category.subcategory}"
+        state["confidence"] = 1.0
+        state["category_match_status"] = "matched"
+        state["category_match_details"] = {
+            "category_code": selected_category.category_code,
+            "category": selected_category.category,
+            "subcategory": selected_category.subcategory,
+            "match_method": "citizen_selected_official_category",
+        }
+        state["audit_actions"].append({
+            "agent": "Citizen Intake",
+            "action": "Citizen selected an official grievance category",
+            "category_code": selected_category.category_code,
+        })
+    else:
+        try:
+            state = grievance_pipeline(state)
+        except Exception as exc:
+            state.setdefault("errors", []).append(f"AI pipeline error: {exc}")
+            state["requires_human_review"] = True
+            state["category_match_status"] = "error"
 
     category = None
     category_code = state.get("category_code")
