@@ -24,10 +24,11 @@ function CitizenDashboard() {
     const { user } = useAuth();
     const { grievances, loading, error, reload } = useGrievanceData();
 
-    // Only this citizen's grievances (client-side: the list endpoint has no filter).
+    // The backend citizen_id references users.id, which AuthContext exposes as user.id.
+    // Do not use backendCitizenId: that field is not part of the mapped account object.
     const mine = useMemo(
-        () => grievances.filter((g) => g.citizen_id === user.backendCitizenId),
-        [grievances, user.backendCitizenId]
+        () => grievances.filter((g) => Number(g.citizen_id) === Number(user?.id)),
+        [grievances, user?.id]
     );
     const counts = useMemo(() => countByGroup(mine), [mine]);
 
