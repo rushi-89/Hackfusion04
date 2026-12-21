@@ -49,7 +49,7 @@ function OfficerDashboard() {
                         <StatCard title="Assigned Grievances" value={queue.length} detail="In your queue" icon={ClipboardList} />
                         <StatCard title="Pending" value={pending.length} detail="Awaiting action" icon={Clock} tone="amber" />
                         <StatCard title="High Priority" value={highPriority.length} detail="Open and high priority" icon={Flame} tone="red" />
-                        <StatCard title="SLA Warnings" value={slaTracked ? slaWarnings.length : "—"} detail={slaTracked ? "Breached or due within a day" : "Needs created_at from the API"} icon={Timer} tone="red" />
+                        <StatCard title="SLA Warnings" value={slaTracked ? slaWarnings.length : "—"} detail={slaTracked ? "Breached or due within a day" : "No SLA data available for these cases"} icon={Timer} tone="red" />
                     </div>
 
                     <div className="grid gap-6 lg:grid-cols-5">
@@ -84,7 +84,7 @@ function OfficerDashboard() {
                         <div className="space-y-6 lg:col-span-2">
                             <Card title="SLA Breach Warnings" icon={Timer}>
                                 {!slaTracked ? (
-                                    <Notice tone="warn">SLA countdowns need a submission timestamp, which the grievance API doesn't return yet.</Notice>
+                                    <Notice tone="warn">SLA countdowns are unavailable because one or more cases are missing a valid category SLA or creation timestamp.</Notice>
                                 ) : slaWarnings.length === 0 ? (
                                     <p className="py-4 text-center text-sm text-slate-500">No SLA risks right now.</p>
                                 ) : (
