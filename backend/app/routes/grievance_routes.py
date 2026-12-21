@@ -209,6 +209,9 @@ def create_grievance(
             "confirmed_category_code": confirmed.category_code,
         }
         state = policy_agent(state)
+        # Intake/model errors no longer invalidate a citizen-confirmed official code;
+        # policy-agent errors remain fail-safe and continue to require review.
+        state["errors"] = [error for error in state.get("errors", []) if "Policy Agent error" in str(error)]
         category_code = confirmed.category_code
     if category_code:
         category = db.query(GrievanceCategory).filter(
