@@ -16,3 +16,5 @@ from app.models.user_security import (
     UserMFA,
 )
 from app.models.workflow import GrievanceSupporter, Notification, Resolution, ResolutionPhoto
+
+from app.models.citizen_email_otp import CitizenEmailOTP
