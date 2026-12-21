@@ -1,5 +1,9 @@
 import base64
 import hashlib
+import os
+import secrets
+import smtplib
+from email.message import EmailMessage
 from io import BytesIO
 
 import qrcode
@@ -21,7 +25,7 @@ from app.dependencies import (
 )
 from app.models.role_profiles import Citizen, DepartmentAdmin, Officer
 from app.models.user import User
-from app.models.user_security import StaffInvitation, UserMFA
+from app.models.user_security import CitizenEmailOTP, StaffInvitation, UserMFA
 from app.security.mfa import (
     build_provisioning_uri,
     decrypt_totp_secret,
@@ -43,6 +47,22 @@ MFA_SETUP_TOKEN_MINUTES = 15
 
 class GoogleAuthRequest(BaseModel):
     credential: str = Field(min_length=20)
+
+
+class CitizenEmailCodeRequest(BaseModel):
+    email: EmailStr
+
+
+class CitizenEmailVerifyRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6)
+    password: str = Field(min_length=12, max_length=1024)
+    full_name: str | None = Field(default=None, max_length=100)
+
+
+class CitizenEmailLoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class StaffActivationRequest(BaseModel):
@@ -212,6 +232,139 @@ def google_login(payload: GoogleAuthRequest, db: Session = Depends(get_db)):
             detail="Unable to create the citizen account.",
         )
 
+    return _access_response(user, db)
+
+
+
+def _send_citizen_otp(email: str, code: str) -> None:
+    """Send a short-lived citizen verification code using configured SMTP."""
+    host = os.getenv("SMTP_HOST")
+    username = os.getenv("SMTP_USERNAME")
+    password = os.getenv("SMTP_PASSWORD")
+    sender = os.getenv("SMTP_FROM_EMAIL") or username
+    port = int(os.getenv("SMTP_PORT", "587"))
+    if not all([host, username, password, sender]):
+        raise HTTPException(
+            status_code=503,
+            detail="Email verification is not configured yet. Please use Google sign-in or contact support.",
+        )
+
+    message = EmailMessage()
+    message["Subject"] = "Your GrievSathi verification code"
+    message["From"] = sender
+    message["To"] = email
+    message.set_content(
+        f"Your GrievSathi verification code is {code}. "
+        "It expires in 10 minutes. Do not share this code with anyone."
+    )
+    try:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            server.starttls()
+            server.login(username, password)
+            server.send_message(message)
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="We could not send the verification email. Please try again later.",
+        )
+
+
+@router.post("/citizen/email/request-code")
+def request_citizen_email_code(
+    payload: CitizenEmailCodeRequest,
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).lower().strip()
+    user = db.query(User).filter(User.email == email).first()
+    if user and user.role != "citizen":
+        return {"message": "If this address can be used for citizen access, a verification code will be sent."}
+
+    now = datetime.now(timezone.utc)
+    recent_count = db.query(CitizenEmailOTP).filter(
+        CitizenEmailOTP.email == email,
+        CitizenEmailOTP.created_at >= now - timedelta(minutes=15),
+    ).count()
+    if recent_count >= 3:
+        raise HTTPException(status_code=429, detail="Too many code requests. Please wait 15 minutes.")
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    record = CitizenEmailOTP(
+        email=email,
+        code_hash=hash_password(code),
+        purpose="password_setup",
+        expires_at=now + timedelta(minutes=10),
+    )
+    db.add(record)
+    db.commit()
+    try:
+        _send_citizen_otp(email, code)
+    except HTTPException:
+        db.delete(record)
+        db.commit()
+        raise
+    return {"message": "If this address can be used for citizen access, a verification code has been sent."}
+
+
+@router.post("/citizen/email/verify")
+def verify_citizen_email_code(
+    payload: CitizenEmailVerifyRequest,
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).lower().strip()
+    now = datetime.now(timezone.utc)
+    record = db.query(CitizenEmailOTP).filter(
+        CitizenEmailOTP.email == email,
+        CitizenEmailOTP.purpose == "password_setup",
+        CitizenEmailOTP.consumed_at.is_(None),
+        CitizenEmailOTP.expires_at > now,
+    ).order_by(CitizenEmailOTP.created_at.desc()).first()
+    if not record or record.attempts >= 5:
+        raise HTTPException(status_code=400, detail="Verification code is invalid or expired.")
+
+    record.attempts += 1
+    if not verify_password(payload.code, record.code_hash):
+        db.commit()
+        raise HTTPException(status_code=400, detail="Verification code is invalid or expired.")
+
+    user = db.query(User).filter(User.email == email).first()
+    if user and (user.role != "citizen" or not user.is_active):
+        db.commit()
+        raise HTTPException(status_code=403, detail="This account cannot use citizen login.")
+
+    if not user:
+        user = User(
+            full_name=(payload.full_name or email.split("@")[0]).strip()[:100],
+            email=email,
+            role="citizen",
+            is_active=True,
+        )
+        db.add(user)
+        db.flush()
+
+    user.hashed_password = hash_password(payload.password)
+    citizen_profile = db.query(Citizen).filter(Citizen.user_id == user.id).first()
+    if not citizen_profile:
+        db.add(Citizen(user_id=user.id))
+    record.consumed_at = now
+    db.commit()
+    db.refresh(user)
+    return _access_response(user, db)
+
+
+@router.post("/citizen/email/login")
+def citizen_email_login(
+    payload: CitizenEmailLoginRequest,
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).lower().strip()
+    user = db.query(User).filter(User.email == email).first()
+    if (
+        not user
+        or user.role != "citizen"
+        or not user.is_active
+        or not verify_password(payload.password, user.hashed_password)
+    ):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
     return _access_response(user, db)
 
 
