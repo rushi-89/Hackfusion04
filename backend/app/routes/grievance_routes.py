@@ -45,8 +45,8 @@ def get_visible_grievances(db: Session, user: User):
 
 def _semantic_similarity_scores(title: str, description: str, location: str, grievances: list[Grievance]) -> tuple[dict[int, int], str]:
     """Compare multilingual complaint meaning with Gemini embeddings; safely fall back to lexical matching."""
-    incoming = f"{title} {description}".strip()
-    texts = [f"{item.title} {item.description}".strip() for item in grievances]
+    incoming = f"{title} {description}".strip()[:1800]
+    texts = [f"{item.title} {item.description}".strip()[:1800] for item in grievances]
     location_text = (location or "").strip().lower()
     api_key = os.getenv("GEMINI_API_KEY")
     if api_key and grievances:
@@ -127,7 +127,7 @@ def find_similar_grievances(data: GrievanceCreate, db: Session = Depends(get_db)
     candidates = db.query(Grievance).filter(
         Grievance.status.notin_(["pending_review", "resolved"]),
         Grievance.is_sensitive.is_(False), Grievance.identity_hiding.is_(False),
-    ).order_by(Grievance.created_at.desc()).limit(250).all()
+    ).order_by(Grievance.created_at.desc()).limit(80).all()
     candidates = [item for item in candidates if item.citizen_id != current_user.id]
     scores, matching_mode = _semantic_similarity_scores(data.title, data.description, data.location, candidates)
     matches = []
