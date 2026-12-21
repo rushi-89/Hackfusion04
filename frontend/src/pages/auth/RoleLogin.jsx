@@ -155,29 +155,30 @@ function RoleLogin() {
         {stage === "credentials" && (isCitizen ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><ShieldCheck size={18} className="text-sage" /> Secure citizen access</div>
-              <p className="mt-2 text-sm text-slate-600">{config.description}</p>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><ShieldCheck size={18} className="text-sage" /> Citizen access</div>
+              <p className="mt-2 text-sm text-slate-600">Sign in with Google or use your email address and password.</p>
             </div>
-            <div className="flex justify-center">
-              {loading ? <p className="text-sm text-slate-500">Signing you in...</p> : <GoogleLogin onSuccess={handleGoogleSuccess} onError={() => setError("Google sign-in failed. Please try again.")} useOneTap={false} />}
-            </div>
+            {citizenPasswordMode === "login" ? (
+              <form onSubmit={handleCitizenEmailLogin} className="space-y-3">
+                <label className="block text-sm font-medium text-slate-700">Email address<input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sage" /></label>
+                <PasswordInput label="Password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" placeholder="Your password" />
+                <button type="submit" disabled={loading} className="w-full rounded-xl bg-sage px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{loading ? "Signing in..." : "Sign in with email"}</button>
+                <button type="button" onClick={() => { setCitizenPasswordMode("setup"); setOtpSent(false); setOtp(""); setError(""); }} className="w-full text-sm font-medium text-sage hover:underline">New citizen? Create password / Forgot password</button>
+              </form>
+            ) : (
+              <form onSubmit={otpSent ? handleVerifyCitizenOtp : handleRequestCitizenOtp} className="space-y-3">
+                <p className="text-sm text-slate-600">{otpSent ? "Enter the verification code sent to your email and choose a password." : "Verify your email to create or reset your citizen password. This also works for accounts previously registered with Google."}</p>
+                {!otpSent && <label className="block text-sm font-medium text-slate-700">Full name (for new accounts)<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} placeholder="Your full name" className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sage" /></label>}
+                <label className="block text-sm font-medium text-slate-700">Email address<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" disabled={otpSent} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sage disabled:bg-slate-100" /></label>
+                {otpSent && <><label className="block text-sm font-medium text-slate-700">Six-digit email code<input inputMode="numeric" autoComplete="one-time-code" required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} placeholder="123456" className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-center font-mono text-lg tracking-[0.4em] outline-none focus:border-sage" /></label><PasswordInput label="Create a password (at least 12 characters)" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" placeholder="Create a strong password" /></>}
+                <button type="submit" disabled={loading || (otpSent && (otp.length !== 6 || password.length < 12))} className="w-full rounded-xl bg-sage px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{loading ? "Please wait..." : otpSent ? "Verify email and save password" : "Send verification code"}</button>
+                <button type="button" onClick={() => { setCitizenPasswordMode("login"); setOtpSent(false); setOtp(""); setError(""); }} className="w-full text-sm font-medium text-slate-500 hover:text-sage">Back to email login</button>
+              </form>
+            )}
+            <div className="flex items-center gap-3 text-xs text-slate-400"><span className="h-px flex-1 bg-slate-200" />OR<span className="h-px flex-1 bg-slate-200" /></div>
+            <div className="flex justify-center">{loading ? <p className="text-sm text-slate-500">Please wait...</p> : <GoogleLogin onSuccess={handleGoogleSuccess} onError={() => setError("Google sign-in failed. You can use email and password instead.")} useOneTap={false} />}</div>
           </div>
         ) : (
-          <form onSubmit={handleStaffLogin} className="space-y-4">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-sm text-slate-600">{config.description}</p>
-              {routeRole !== "admin" && <p className="mt-2 text-xs leading-5 text-slate-500">Two-factor authentication is required for this official account.</p>}
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-slate-700">Official email address</label>
-              <input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@department.gov" className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sage" />
-            </div>
-            <PasswordInput label="Password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" placeholder="Your account password" />
-            <button type="submit" disabled={loading} className="w-full rounded-xl bg-sage px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{loading ? "Signing in..." : "Continue"}</button>
-            <p className="text-xs leading-5 text-slate-500">Staff accounts are created by the System Admin. Use your invitation link to activate your account.</p>
-          </form>
-        ))}
-
         {stage === "setup" && (
           <form onSubmit={handleConfirmMfa} className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
