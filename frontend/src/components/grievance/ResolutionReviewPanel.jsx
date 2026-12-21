@@ -39,7 +39,7 @@ function ProofPhoto({ photo }) {
 }
 
 
-function ResolutionReviewPanel({ grievanceId, role = "citizen", onConfirmed }) {
+function ResolutionReviewPanel({ grievanceId, role = "citizen", onConfirmed, onApproved }) {
     const [resolution, setResolution] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -86,21 +86,33 @@ function ResolutionReviewPanel({ grievanceId, role = "citizen", onConfirmed }) {
     };
 
     const approve = async () => {
-        setConfirming(true); setError(""); setSuccess("");
+        setConfirming(true);
+        setError("");
+        setSuccess("");
         try {
-            const response = await api.post("/api/workflow/grievances/" + grievanceId + "/approve-resolution", { review_note: reviewNote.trim() || null });
+            const response = await api.post(`/api/workflow/grievances/${grievanceId}/approve-resolution`, {
+                review_note: reviewNote.trim() || null,
+            });
             setResolution(response.data);
             setSuccess("Department approval recorded. The citizen has been notified to review the evidence.");
-        } catch (err) { setError(getErrorMessage(err)); }
-        finally { setConfirming(false); }
+            onApproved?.();
+        } catch (err) {
+            setError(getErrorMessage(err));
+        } finally {
+            setConfirming(false);
+        }
     };
+
     if (loading || !resolution) {
         return error ? <Notice tone="error">{error}</Notice> : null;
     }
     if (!["awaiting_department", "awaiting_citizen", "resolved"].includes(resolution.status)) return null;
 
     return (
-        <Card title={role === "department_admin" ? "Department evidence review" : "Review resolution"} subtitle="Check the officer's completion message and compare the before-and-after photos.">
+        <Card
+            title={role === "department_admin" ? "Department evidence review" : "Review resolution"}
+            subtitle="Review the officer's completion message and any attached before-and-after photos."
+        >
             {success && <Notice tone="success">{success}</Notice>}
             {resolution.status === "awaiting_department" && role === "citizen" && (
                 <Notice tone="info">The officer submitted the work proof. The department must review it before you can confirm the resolution.</Notice>
@@ -121,30 +133,56 @@ function ResolutionReviewPanel({ grievanceId, role = "citizen", onConfirmed }) {
                 </div>
             </div>
 
-            <div className="mt-5 grid gap-4 md:grid-cols-2">
-                {resolution.photos.map((photo) => <ProofPhoto key={photo.id} photo={photo} />)}
-            </div>
+            {resolution.photos?.length > 0 ? (
+                <div className="mt-5 grid gap-4 md:grid-cols-2">
+                    {resolution.photos.map((photo) => <ProofPhoto key={photo.id} photo={photo} />)}
+                </div>
+            ) : (
+                <Notice tone="info">
+                    The officer did not upload photos. Photos are optional; review the completion description before approving.
+                </Notice>
+            )}
+
             {resolution.citizen_feedback && (
                 <div className="mt-4 rounded-xl border border-beige p-4">
-                    <p className="text-xs font-semibold text-slate-500">Your feedback</p>
+                    <p className="text-xs font-semibold text-slate-500">Citizen feedback</p>
                     <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{resolution.citizen_feedback}</p>
                 </div>
             )}
 
             {resolution.status === "awaiting_department" && role === "department_admin" && (
                 <div className="mt-5 space-y-4 border-t border-beige pt-5">
-                    <Textarea label="Department review note (optional)" rows={3} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Add a note for the audit record." />
+                    <Textarea
+                        label="Department review note (optional)"
+                        rows={3}
+                        value={reviewNote}
+                        onChange={(event) => setReviewNote(event.target.value)}
+                        placeholder="Add a note for the audit record."
+                    />
                     {error && <Notice tone="error">{error}</Notice>}
-                    <div className="flex justify-end"><Button icon={CheckCircle2} onClick={approve} loading={confirming}>Approve completion evidence</Button></div>
+                    <div className="flex justify-end">
+                        <Button icon={CheckCircle2} onClick={approve} loading={confirming}>
+                            Approve completion evidence
+                        </Button>
+                    </div>
                 </div>
             )}
+
             {resolution.status === "awaiting_citizen" && role === "citizen" && (
                 <div className="mt-5 space-y-4 border-t border-beige pt-5">
-                    <Textarea label="Feedback (optional)" rows={3} value={feedback} onChange={(event) => setFeedback(event.target.value)} placeholder="Share any feedback about the completed work." />
+                    <Textarea
+                        label="Feedback (optional)"
+                        rows={3}
+                        value={feedback}
+                        onChange={(event) => setFeedback(event.target.value)}
+                        placeholder="Share any feedback about the completed work."
+                    />
                     {error && <Notice tone="error">{error}</Notice>}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-xs text-slate-500">Confirm only after reviewing the evidence.</p>
-                        <Button icon={CheckCircle2} onClick={confirm} loading={confirming}>Confirm grievance is resolved</Button>
+                        <Button icon={CheckCircle2} onClick={confirm} loading={confirming}>
+                            Confirm grievance is resolved
+                        </Button>
                     </div>
                 </div>
             )}
