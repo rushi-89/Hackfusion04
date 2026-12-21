@@ -18,7 +18,7 @@ from app.models.role_profiles import (
     SystemAdmin,
 )
 from app.models.user import User
-from app.models.user_security import MFARecoveryCode, StaffInvitation, UserMFA
+from app.models.user_security import StaffInvitation
 from app.models.grievance import Grievance
 from app.models.grievance_category import GrievanceCategory
 from app.models.workflow import Notification
@@ -173,19 +173,6 @@ def _create_staff_invitation(
                 user.full_name = full_name
                 user.hashed_password = None
 
-                # A deactivated staff account must enroll MFA again after a fresh invitation.
-                mfa_record = db.query(UserMFA).filter(
-                    UserMFA.user_id == user.id
-                ).first()
-                if mfa_record:
-                    mfa_record.secret_ciphertext = None
-                    mfa_record.is_enabled = False
-                    mfa_record.confirmed_at = None
-                    mfa_record.last_verified_at = None
-
-                db.query(MFARecoveryCode).filter(
-                    MFARecoveryCode.user_id == user.id
-                ).delete(synchronize_session=False)
             else:
                 raise HTTPException(
                     status_code=409,
