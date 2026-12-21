@@ -95,9 +95,7 @@ def intake_agent(state: GrievanceState) -> GrievanceState:
     prompt = f"""
 You are the grievance classification agent for GrievSathi.
 
-Choose the single best official category for the citizen's complaint from
-the supplied category master. Select by the actual issue described, not only
-by similar words. The category and subcategory names are authoritative.
+Understand the citizen's complaint in Marathi, Hindi, English, or a mixture of these languages. Do not require translation and do not penalize spelling variations, transliteration, or regional wording. Interpret the actual issue, then choose the single best official category from the supplied master. The category and subcategory names are authoritative.
 
 OFFICIAL CATEGORY MASTER:
 {json.dumps(category_catalog, ensure_ascii=False)}
@@ -115,6 +113,8 @@ Return a JSON object with:
 
 Rules:
 - Never invent or modify a category code.
+- The title, description, and location may be in Marathi (Devanagari), Hindi (Devanagari), English, or mixed language.
+- Preserve the citizen's original wording; do not translate or rewrite the complaint.
 - Select the most specific applicable subcategory.
 - Use "NO_MATCH" only when the complaint is outside the official master or
   does not contain enough information to identify a category safely.
