@@ -11,8 +11,8 @@ import { ROLE_HOME } from "../../config/constants";
 const CONFIG = {
   citizen: { title: "Citizen Login", subtitle: "Sign in to submit and track your grievances.", description: "Use your verified Google account to continue." },
   admin: { title: "System Admin Login", subtitle: "Authorized platform administration access.", description: "Use your administrator email and password." },
-  "department-admin": { title: "Department Admin Login", subtitle: "Access your assigned department workspace.", description: "Use the official credentials provided by your System Admin and authenticator." },
-  officer: { title: "Officer Login", subtitle: "Access grievances assigned to you.", description: "Use the official credentials provided by your department and authenticator." },
+  "department-admin": { title: "Department Admin Login", subtitle: "Access your assigned department workspace.", description: "Use the official credentials provided by your System Admin." },
+  officer: { title: "Officer Login", subtitle: "Access grievances assigned to you.", description: "Use the official credentials provided by your department." },
 };
 const ROLE_VALUE = { citizen: "citizen", admin: "system_admin", "department-admin": "department_admin", officer: "officer" };
 
@@ -21,17 +21,11 @@ function RoleLogin() {
   const config = CONFIG[routeRole];
   const expectedRole = ROLE_VALUE[routeRole];
   const isCitizen = routeRole === "citizen";
-  const { user, googleLogin, staffLogin, setupStaffMfa, confirmStaffMfa, verifyStaffMfa } = useAuth();
+  const { user, googleLogin, staffLogin } = useAuth();
   const navigate = useNavigate();
 
-  const [stage, setStage] = useState("credentials");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
-  const [setupToken, setSetupToken] = useState("");
-  const [mfaToken, setMfaToken] = useState("");
-  const [secret, setSecret] = useState("");
-  const [qrCode, setQrCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -61,26 +55,9 @@ function RoleLogin() {
     setLoading(true);
     try {
       const result = await staffLogin({ email, password, expectedRole });
-      if (result.account) {
-        if (result.account.role !== expectedRole) throw new Error("This account does not have access to the selected login.");
-        navigate(ROLE_HOME[result.account.role] || "/login", { replace: true });
-        return;
-      }
-      if (result.mfa_required) {
-        setMfaToken(result.mfa_token);
-        setStage("verify");
-        return;
-      }
-      if (result.mfa_setup_required) {
-        setSetupToken(result.mfa_setup_token);
-        const setup = await setupStaffMfa(result.mfa_setup_token);
-        const parsed = new URL(setup.provisioning_uri);
-        setSecret(parsed.searchParams.get("secret") || "");
-        setQrCode(setup.qr_code_data_url || "");
-        setStage("setup");
-        return;
-      }
-      throw new Error("The authentication server returned an unexpected response.");
+      const account = result.account || result;
+      if (account.role !== expectedRole) throw new Error("This account does not have access to the selected login.");
+      navigate(ROLE_HOME[account.role] || "/login", { replace: true });
     } catch (err) {
       showError(err, "Unable to sign in. Please try again.");
     } finally {
@@ -88,46 +65,16 @@ function RoleLogin() {
     }
   };
 
-  const handleVerifyMfa = async (event) => {
-    event.preventDefault();
-    setError("");
-    setLoading(true);
-    try {
-      const account = await verifyStaffMfa(mfaToken, code.trim());
-      if (account.role !== expectedRole) throw new Error("This account does not have access to the selected login.");
-      navigate(ROLE_HOME[account.role] || "/login", { replace: true });
-    } catch (err) {
-      showError(err, "Unable to verify your authenticator code.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleConfirmMfa = async (event) => {
-    event.preventDefault();
-    setError("");
-    setLoading(true);
-    try {
-      const account = await confirmStaffMfa(setupToken, code.trim());
-      if (account.role !== expectedRole) throw new Error("This account does not have access to the selected login.");
-      navigate(ROLE_HOME[account.role] || "/login", { replace: true });
-    } catch (err) {
-      showError(err, "Unable to complete authenticator setup.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <AuthLayout
-      title={stage === "setup" ? "Set up two-factor authentication" : stage === "verify" ? "Verify your identity" : config.title}
-      subtitle={stage === "setup" ? "Add GrievSathi to an authenticator app before continuing." : stage === "verify" ? "Enter the current code from your authenticator app." : config.subtitle}
+      title={config.title}
+      subtitle={config.subtitle}
     >
       <div className="space-y-5">
         <Link to="/login" className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-sage"><ArrowLeft size={16} /> Change account type</Link>
         {error && <Notice tone="error">{error}</Notice>}
 
-        {stage === "credentials" && (isCitizen ? (
+        {isCitizen ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><ShieldCheck size={18} className="text-sage" /> Secure citizen access</div>
@@ -141,7 +88,6 @@ function RoleLogin() {
           <form onSubmit={handleStaffLogin} className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
               <p className="text-sm text-slate-600">{config.description}</p>
-              {routeRole !== "admin" && <p className="mt-2 text-xs leading-5 text-slate-500">Two-factor authentication is required for this official account.</p>}
             </div>
             <div>
               <label className="mb-1.5 block text-sm font-medium text-slate-700">Official email address</label>
@@ -151,9 +97,8 @@ function RoleLogin() {
             <button type="submit" disabled={loading} className="w-full rounded-xl bg-sage px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{loading ? "Signing in..." : "Continue"}</button>
             <p className="text-xs leading-5 text-slate-500">Staff accounts are created by the System Admin. Use your invitation link to activate your account.</p>
           </form>
-        ))}
+        )}
 
-        {stage === "setup" && (
           <form onSubmit={handleConfirmMfa} className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
               <p className="text-sm font-semibold text-slate-800">Scan this QR code with your authenticator app</p>
