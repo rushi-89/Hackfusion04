@@ -13,9 +13,27 @@ router = APIRouter(
 
 @router.get("/")
 def get_categories(db: Session = Depends(get_db)):
-    return db.query(GrievanceCategory).order_by(
+    categories = db.query(GrievanceCategory).order_by(
         GrievanceCategory.category_code
     ).all()
+    # This endpoint is public because the citizen submission form needs it.
+    # Return only fields needed for selection and display; keep internal
+    # assignment hints and policy notes out of the public response.
+    return [
+        {
+            "category_code": item.category_code,
+            "category": item.category,
+            "subcategory": item.subcategory,
+            "responsible_department_id": item.responsible_department_id,
+            "responsible_department": item.responsible_department,
+            "sla_days": item.sla_days,
+            "sensitive": item.sensitive,
+            "identity_hiding": item.identity_hiding,
+            "default_priority": item.default_priority,
+            "auto_resolution_allowed": item.auto_resolution_allowed,
+        }
+        for item in categories
+    ]
 
 
 @router.get("/{category_code}")
