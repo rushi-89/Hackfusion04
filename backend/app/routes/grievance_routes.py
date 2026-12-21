@@ -1,4 +1,8 @@
+import math
+import os
+
 from fastapi import APIRouter, Depends, HTTPException
+from google import genai
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from rapidfuzz import fuzz
@@ -39,12 +43,41 @@ def get_visible_grievances(db: Session, user: User):
     raise HTTPException(status_code=403, detail="You are not authorized to access grievances.")
 
 
-def _similarity_score(title: str, description: str, location: str, grievance: Grievance) -> int:
-    incoming_text = f"{title} {description}".strip().lower()
-    existing_text = f"{grievance.title} {grievance.description}".strip().lower()
-    text_score = fuzz.token_set_ratio(incoming_text, existing_text)
-    location_score = fuzz.token_set_ratio(location.lower(), (grievance.location or "").lower())
-    return round(text_score * 0.75 + location_score * 0.25)
+def _semantic_similarity_scores(title: str, description: str, location: str, grievances: list[Grievance]) -> tuple[dict[int, int], str]:
+    """Compare multilingual complaint meaning with Gemini embeddings; safely fall back to lexical matching."""
+    incoming = f"{title} {description}".strip()
+    texts = [f"{item.title} {item.description}".strip() for item in grievances]
+    location_text = (location or "").strip().lower()
+    api_key = os.getenv("GEMINI_API_KEY")
+    if api_key and grievances:
+        try:
+            client = genai.Client(api_key=api_key)
+            response = client.models.embed_content(
+                model=os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
+                contents=[incoming, *texts],
+            )
+            vectors = [item.values for item in response.embeddings]
+            base = vectors[0]
+            base_norm = math.sqrt(sum(value * value for value in base)) or 1.0
+            scores = {}
+            for item, vector in zip(grievances, vectors[1:]):
+                norm = math.sqrt(sum(value * value for value in vector)) or 1.0
+                cosine = sum(a * b for a, b in zip(base, vector)) / (base_norm * norm)
+                semantic = max(0.0, min(1.0, cosine))
+                location_score = fuzz.token_set_ratio(location_text, (item.location or "").lower()) / 100
+                scores[item.id] = round((semantic * 0.80 + location_score * 0.20) * 100)
+            return scores, "multilingual_semantic"
+        except Exception as exc:
+            print("MULTILINGUAL EMBEDDING FALLBACK:", repr(exc))
+
+    scores = {}
+    for item in grievances:
+        incoming_text = f"{title} {description}".strip().lower()
+        existing_text = f"{item.title} {item.description}".strip().lower()
+        text_score = fuzz.token_set_ratio(incoming_text, existing_text)
+        location_score = fuzz.token_set_ratio(location_text, (item.location or "").lower())
+        scores[item.id] = round(text_score * 0.75 + location_score * 0.25)
+    return scores, "lexical_fallback"
 
 
 @router.post("/classify")
@@ -95,16 +128,16 @@ def find_similar_grievances(data: GrievanceCreate, db: Session = Depends(get_db)
         Grievance.status.notin_(["pending_review", "resolved"]),
         Grievance.is_sensitive.is_(False), Grievance.identity_hiding.is_(False),
     ).order_by(Grievance.created_at.desc()).limit(250).all()
+    candidates = [item for item in candidates if item.citizen_id != current_user.id]
+    scores, matching_mode = _semantic_similarity_scores(data.title, data.description, data.location, candidates)
     matches = []
     for item in candidates:
-        if item.citizen_id == current_user.id:
-            continue
-        score = _similarity_score(data.title, data.description, data.location, item)
-        if score >= 58:
+        score = scores.get(item.id, 0)
+        if score >= 68:
             count = db.query(GrievanceSupporter.id).filter(GrievanceSupporter.grievance_id == item.id).count()
             matches.append({"id": item.id, "title": item.title, "description": item.description[:500], "location": item.location, "status": item.status, "created_at": item.created_at, "similarity_score": score, "supporter_count": count + 1})
     matches.sort(key=lambda row: row["similarity_score"], reverse=True)
-    return {"matches": matches[:5]}
+    return {"matches": matches[:5], "matching_mode": matching_mode}
 
 
 @router.post("/{grievance_id}/support")
@@ -120,7 +153,8 @@ def support_existing_grievance(grievance_id: int, data: GrievanceCreate, db: Ses
         raise HTTPException(status_code=404, detail="This grievance is not available for community support.")
     if grievance.citizen_id == current_user.id:
         raise HTTPException(status_code=409, detail="You are already the original complainant.")
-    if _similarity_score(data.title, data.description, data.location, grievance) < 58:
+    support_scores, _ = _semantic_similarity_scores(data.title, data.description, data.location, [grievance])
+    if support_scores.get(grievance.id, 0) < 68:
         raise HTTPException(status_code=409, detail="This complaint does not match closely enough to support that grievance.")
     existing = db.query(GrievanceSupporter).filter(GrievanceSupporter.grievance_id == grievance.id, GrievanceSupporter.citizen_id == current_user.id).first()
     if existing:
