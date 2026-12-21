@@ -17,6 +17,7 @@ import MyGrievances from "./pages/citizen/MyGrievances";
 import TrackGrievance from "./pages/citizen/TrackGrievance";
 
 import DepartmentAdminDashboard from "./pages/department-admin/DepartmentAdminDashboard";
+import DepartmentResolutionApprovals from "./pages/department-admin/DepartmentResolutionApprovals";
 
 import OfficerDashboard from "./pages/officer/OfficerDashboard";
 import AssignedGrievances from "./pages/officer/AssignedGrievances";
@@ -72,6 +73,7 @@ function App() {
                         <Route element={<ProtectedRoute roles={["department_admin"]} />}>
                             <Route element={<DashboardLayout />}>
                                 <Route path="/department-admin" element={<DepartmentAdminDashboard />} />
+                                <Route path="/department-admin/approvals" element={<DepartmentResolutionApprovals />} />
                                 <Route path="/department-admin/grievances/:id" element={<GrievanceDetails />} />
                                 <Route path="/department-admin/notifications" element={<Notifications />} />
                             </Route>
