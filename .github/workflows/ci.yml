@@ -34,7 +34,7 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: sqlite:///./test.db
-        run: python -m unittest test_ai_category_pipeline test_ai_provider_failover test_workflow_policy -v
+        run: python -m unittest test_ai_category_pipeline test_workflow_policy -v
 
   frontend-build:
     name: Frontend production build

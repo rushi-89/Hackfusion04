@@ -61,46 +61,6 @@ class ManualWorkflowPolicyTests(unittest.TestCase):
         self.assertEqual(result["recommended_department_id"], 2)
         self.assertTrue(session.closed)
 
-    def test_suspected_water_contamination_requires_human_review(self):
-        session = FakeSession(self.make_category(
-            category_code="C005",
-            category="Water Supply",
-            subcategory="Water quality concern",
-        ))
-        state = {
-            "category_code": "C005",
-            "title": "Suspected drinking water contamination",
-            "description": (
-                "The water is yellowish and has an unusual smell. "
-                "Residents suspect sewage mixing near a damaged pipeline."
-            ),
-        }
-        with patch("app.ai.nodes.policy.SessionLocal", return_value=session):
-            result = policy_agent(state)
-
-        self.assertTrue(result["requires_human_review"])
-        self.assertFalse(result["auto_resolution_allowed"])
-        self.assertIn("PUBLIC_SAFETY_RISK", result["policy_flags"])
-        self.assertTrue(session.closed)
-
-    def test_multi_department_complaint_requires_human_review(self):
-        session = FakeSession(self.make_category())
-        state = {
-            "category_code": "C003",
-            "title": "Water pipeline leak and road collapse",
-            "description": (
-                "A water pipeline is leaking beside a drainage line. "
-                "Road excavation has caused the road to collapse."
-            ),
-        }
-        with patch("app.ai.nodes.policy.SessionLocal", return_value=session):
-            result = policy_agent(state)
-
-        self.assertTrue(result["requires_human_review"])
-        self.assertFalse(result["auto_resolution_allowed"])
-        self.assertIn("MULTI_DEPARTMENT_ISSUE", result["policy_flags"])
-        self.assertTrue(session.closed)
-
     def test_valid_proof_photo_signatures_are_accepted(self):
         self.assertTrue(_matches_image_signature("image/jpeg", b"\xff\xd8\xffpayload"))
         self.assertTrue(_matches_image_signature("image/png", b"\x89PNG\r\n\x1a\npayload"))

@@ -1,3 +1,4 @@
+
 from typing import TypedDict, Any
 
 
@@ -16,8 +17,6 @@ class GrievanceState(TypedDict, total=False):
     ai_category: str
     confidence: float
     missing_fields: list[str]
-    ai_provider: str
-    ai_fallback_reason: str
 
     # Memory and RAG Agent
     similar_grievances: list[dict[str, Any]]
@@ -47,8 +46,8 @@ class GrievanceState(TypedDict, total=False):
     audit_actions: list[dict[str, Any]]
 
     auto_resolution_allowed: bool
-    policy_category: str
+    policy_category:str
     policy_note: str
-
+    
     category_match_status: str
     category_match_details: dict

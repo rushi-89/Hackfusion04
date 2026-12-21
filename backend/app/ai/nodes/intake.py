@@ -1,17 +1,22 @@
 import json
-import math
+import os
 
-from app.ai.provider_manager import generate_intake_result
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
 from app.ai.state import GrievanceState
 from app.database import SessionLocal
 from app.models.grievance_category import GrievanceCategory
 
+load_dotenv()
+
 
 def _parse_json_response(response_text: str) -> dict:
-    """Parse provider JSON while tolerating a surrounding Markdown code fence."""
+    """Parse Gemini JSON while tolerating a surrounding Markdown code fence."""
     text = (response_text or "").strip()
     if not text:
-        raise ValueError("AI provider returned an empty response.")
+        raise ValueError("Gemini returned an empty response.")
 
     if text.startswith("```"):
         lines = text.splitlines()
@@ -24,68 +29,23 @@ def _parse_json_response(response_text: str) -> dict:
     try:
         result = json.loads(text)
     except json.JSONDecodeError:
+        # Keep a defensive fallback for SDK/provider responses with brief
+        # introductory text around an otherwise valid JSON object.
         start = text.find("{")
         end = text.rfind("}")
         if start < 0 or end <= start:
-            raise ValueError("AI provider did not return a valid JSON object.")
+            raise ValueError("Gemini did not return a valid JSON object.")
         result = json.loads(text[start:end + 1])
 
     if not isinstance(result, dict):
-        raise ValueError("AI provider response must be a JSON object.")
+        raise ValueError("Gemini response must be a JSON object.")
     return result
-
-
-def _validate_intake_result(result: dict, allowed_codes: list[str]) -> dict:
-    """Enforce one provider-independent intake contract before using a result."""
-    expected_fields = {
-        "category_code",
-        "confidence",
-        "extracted_fields",
-        "missing_fields",
-    }
-    if set(result) != expected_fields:
-        raise ValueError("AI intake response does not match the required schema.")
-
-    selected_code = str(result["category_code"]).strip().upper()
-    if selected_code not in allowed_codes:
-        raise ValueError("AI intake response contains an unknown category code.")
-
-    raw_confidence = result["confidence"]
-    if isinstance(raw_confidence, bool):
-        raise ValueError("AI confidence must be a number.")
-    confidence = float(raw_confidence)
-    if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
-        raise ValueError("AI confidence must be between 0.0 and 1.0.")
-
-    extracted_fields = result["extracted_fields"]
-    if not isinstance(extracted_fields, dict):
-        raise ValueError("AI extracted_fields must be an object.")
-    required_extracted_fields = {"issue", "location", "department_hint"}
-    if set(extracted_fields) != required_extracted_fields:
-        raise ValueError("AI extracted_fields does not match the required schema.")
-    if not all(isinstance(value, str) for value in extracted_fields.values()):
-        raise ValueError("AI extracted_fields values must be strings.")
-
-    missing_fields = result["missing_fields"]
-    if not isinstance(missing_fields, list) or not all(
-        isinstance(item, str) for item in missing_fields
-    ):
-        raise ValueError("AI missing_fields must be an array of strings.")
-
-    return {
-        "category_code": selected_code,
-        "confidence": confidence,
-        "extracted_fields": extracted_fields,
-        "missing_fields": missing_fields,
-    }
 
 
 def intake_agent(state: GrievanceState) -> GrievanceState:
     """
     Extract complaint details and select an ID from the official category master.
-
-    Gemini is the primary provider. Groq is used only when Gemini fails or its
-    response fails the same parsing and validation contract.
+    The model cannot invent category names or codes.
     """
     title = str(state.get("title", "")).strip()
     description = str(state.get("description", "")).strip()
@@ -110,7 +70,6 @@ def intake_agent(state: GrievanceState) -> GrievanceState:
             f"Unable to load the official grievance category list: {exc}"
         )
         state["ai_category"] = ""
-        state["category_match_status"] = "error"
         return state
     finally:
         db.close()
@@ -120,7 +79,14 @@ def intake_agent(state: GrievanceState) -> GrievanceState:
             "The official grievance category master is empty."
         )
         state["ai_category"] = ""
-        state["category_match_status"] = "error"
+        return state
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        state.setdefault("errors", []).append(
+            "GEMINI_API_KEY is not configured on the backend."
+        )
+        state["ai_category"] = ""
         return state
 
     category_codes = [item["category_code"] for item in category_catalog]
@@ -158,7 +124,7 @@ Rules:
 - Do not invent facts. Return only the JSON object.
 """
 
-    gemini_response_schema = {
+    response_schema = {
         "type": "OBJECT",
         "properties": {
             "category_code": {
@@ -188,58 +154,28 @@ Rules:
         ],
     }
 
-    groq_json_schema = {
-        "type": "object",
-        "properties": {
-            "category_code": {
-                "type": "string",
-                "enum": allowed_codes,
-            },
-            "confidence": {"type": "number"},
-            "extracted_fields": {
-                "type": "object",
-                "properties": {
-                    "issue": {"type": "string"},
-                    "location": {"type": "string"},
-                    "department_hint": {"type": "string"},
-                },
-                "required": ["issue", "location", "department_hint"],
-                "additionalProperties": False,
-            },
-            "missing_fields": {
-                "type": "array",
-                "items": {"type": "string"},
-            },
-        },
-        "required": [
-            "category_code",
-            "confidence",
-            "extracted_fields",
-            "missing_fields",
-        ],
-        "additionalProperties": False,
-    }
-
     try:
-        result, provider_name, fallback_reason = generate_intake_result(
-            prompt=prompt,
-            gemini_response_schema=gemini_response_schema,
-            groq_json_schema=groq_json_schema,
-            parse_and_validate=lambda response_text: _validate_intake_result(
-                _parse_json_response(response_text),
-                allowed_codes,
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=response_schema,
+                max_output_tokens=512,
             ),
         )
 
-        state["ai_provider"] = provider_name
-        state["ai_fallback_reason"] = fallback_reason or ""
-        state["confidence"] = result["confidence"]
-        state["extracted_fields"] = result["extracted_fields"]
-        state["missing_fields"] = result["missing_fields"]
+        result = _parse_json_response(response.text)
+        selected_code = str(result.get("category_code", "")).strip().upper()
+        confidence = float(result.get("confidence", 0.0))
+        confidence = max(0.0, min(1.0, confidence))
 
-        selected_code = result["category_code"]
+        state["confidence"] = confidence
+        state["extracted_fields"] = result.get("extracted_fields", {})
+        state["missing_fields"] = result.get("missing_fields", [])
 
-        if selected_code == "NO_MATCH":
+        if selected_code == "NO_MATCH" or selected_code not in category_codes:
             state["ai_category"] = ""
             state.pop("category_code", None)
             state["category_match_status"] = "unmatched"
@@ -248,7 +184,6 @@ Rules:
             }
             return state
 
-        confidence = result["confidence"]
         if confidence < 0.55:
             selected_category = next(
                 item for item in category_catalog
@@ -282,8 +217,6 @@ Rules:
     except Exception as exc:
         state["ai_category"] = ""
         state.pop("category_code", None)
-        state["category_match_status"] = "error"
-        state["requires_human_review"] = True
         state.setdefault("errors", []).append(
             f"Intake Agent error: {str(exc)}"
         )
