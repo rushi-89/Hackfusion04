@@ -33,10 +33,13 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
         title = state.get("title", "").lower()
         grievance_text = title + " " + description
 
-        # Initialize policy results.
-        policy_flags = []
-        requires_human_review = False
-        human_review_reasons = []
+        # Preserve review signals raised by earlier pipeline agents.
+        # The policy agent adds its own flags; it must not erase category
+        # matcher warnings or an existing human-review decision.
+        policy_flags = list(state.get("policy_flags", []))
+        requires_human_review = bool(state.get("requires_human_review", False))
+        existing_reason = str(state.get("human_review_reason", "")).strip()
+        human_review_reasons = [existing_reason] if existing_reason else []
 
         # Fetch official category policy.
         category = None
@@ -107,7 +110,7 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
             )
 
         # Final policy results.
-        state["policy_flags"] = list(set(policy_flags))
+        state["policy_flags"] = list(dict.fromkeys(policy_flags))
         state["requires_human_review"] = requires_human_review
         state["human_review_reason"] = " ".join(
             human_review_reasons
