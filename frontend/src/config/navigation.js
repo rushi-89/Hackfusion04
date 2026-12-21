@@ -12,6 +12,7 @@ import {
     BarChart3,
     Sparkles,
     ShieldCheck,
+    ClipboardCheck,
 } from "lucide-react";
 
 export const NAVIGATION = {
@@ -25,6 +26,7 @@ export const NAVIGATION = {
 
     department_admin: [
         { name: "Dashboard", to: "/department-admin", icon: LayoutDashboard, end: true },
+        { name: "Resolution Approvals", to: "/department-admin/approvals", icon: ClipboardCheck },
         { name: "Notifications", to: "/department-admin/notifications", icon: Bell },
     ],
 
