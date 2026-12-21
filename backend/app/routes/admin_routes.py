@@ -412,11 +412,12 @@ def review_grievance(
     if action not in {"approve", "reject"}:
         raise HTTPException(status_code=422, detail="Action must be approve or reject.")
 
+    # Lock the grievance so concurrent admin reviews cannot both process
+    # the same pending case and create duplicate routing notifications.
     grievance = db.query(Grievance).filter(
-        Grievance.id == grievance_id,
-        Grievance.status == "pending_review",
-    ).first()
-    if not grievance:
+        Grievance.id == grievance_id
+    ).with_for_update().first()
+    if not grievance or grievance.status != "pending_review":
         raise HTTPException(status_code=404, detail="Pending review grievance not found.")
 
     try:
