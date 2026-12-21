@@ -87,7 +87,7 @@ export function AuthProvider({ children }) {
             password,
             expected_role: expectedRole,
         });
-        // System Admin password-only login returns a complete access session.
+        // Staff login returns a complete access session for every staff role.
         if (response.data?.access_token && response.data?.user) {
             return { account: persistLogin(response.data) };
         }
@@ -104,8 +104,8 @@ export function AuthProvider({ children }) {
             password,
             confirm_password: confirmPassword,
         });
-        return response.data;
-    }, []);
+        return persistLogin(response.data);
+    }, [persistLogin]);
 
     const logout = useCallback(() => {
         // Prevent an in-flight /me request from restoring a previous account.
