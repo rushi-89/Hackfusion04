@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, ClipboardList, RefreshCw, Users, UserCheck, Clock3 } from "lucide-react";
+import { AlertCircle, ClipboardList, RefreshCw, Users, UserCheck, Clock3, CheckCircle2 } from "lucide-react";
 import api from "../../services/api";
 import Button from "../../components/common/Button";
 import Card from "../../components/common/Card";
@@ -160,9 +160,9 @@ function DepartmentAdminDashboard() {
                 {grievance.status === "awaiting_department" && (
                     <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
                         <p className="text-sm font-semibold text-slate-800">Officer completion evidence submitted</p>
-                        <p className="mt-1 text-xs text-slate-600">Review the officer's completion details and proof photos from the grievance record before approving.</p>
+                        <p className="mt-1 text-xs text-slate-600">Open Resolution Approvals from the sidebar to review the completion details and any attached photos.</p>
                         <Button className="mt-3" to={"/department-admin/grievances/" + grievance.id}>
-                            Review evidence and photos
+                            Open grievance details
                         </Button>
                     </div>
                 )}
@@ -176,7 +176,7 @@ function DepartmentAdminDashboard() {
                 <div>
                     <p className="text-sm font-medium text-sage">Department workspace</p>
                     <h1 className="mt-1 text-2xl font-bold text-slate-800">Department Admin Dashboard</h1>
-                    <p className="mt-2 text-sm text-slate-500">Review incoming grievances, compare officer availability and workload, then assign the work.</p>
+                    <p className="mt-2 text-sm text-slate-500">Review incoming grievances, monitor officer workload, and approve completed work before citizen confirmation.</p>
                 </div>
                 <Button variant="secondary" icon={RefreshCw} onClick={reload} loading={loading}>Refresh queue</Button>
             </div>
@@ -186,11 +186,20 @@ function DepartmentAdminDashboard() {
 
             {loading ? <LoadingState message="Loading your department queue…" /> : (
                 <>
-                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
                         <Card><div className="flex items-center gap-3"><ClipboardList className="text-sage"/><div><p className="text-xs text-slate-500">New submissions</p><p className="text-2xl font-bold">{pending.length}</p></div></div></Card>
                         <Card><div className="flex items-center gap-3"><UserCheck className="text-sage"/><div><p className="text-xs text-slate-500">Assigned</p><p className="text-2xl font-bold">{assigned.length}</p></div></div></Card>
                         <Card><div className="flex items-center gap-3"><Clock3 className="text-sage"/><div><p className="text-xs text-slate-500">Work in progress</p><p className="text-2xl font-bold">{active.length}</p></div></div></Card>
                         <Card><div className="flex items-center gap-3"><Users className="text-sage"/><div><p className="text-xs text-slate-500">Available officers</p><p className="text-2xl font-bold">{availableOfficers.length} / {officers.length}</p></div></div></Card>
+                        <Card>
+                            <div className="flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-3">
+                                    <CheckCircle2 className="shrink-0 text-sage"/>
+                                    <div><p className="text-xs text-slate-500">Pending approvals</p><p className="text-2xl font-bold">{awaitingDepartment.length}</p></div>
+                                </div>
+                                <Button size="sm" to="/department-admin/approvals">Review</Button>
+                            </div>
+                        </Card>
                     </div>
 
                     <Card title="Officer availability and workload" subtitle="Available officers are ordered by the number of active tasks, lowest first.">
@@ -232,12 +241,12 @@ function DepartmentAdminDashboard() {
                         </Card>
                     )}
                     {awaitingDepartment.length > 0 && (
-                        <Card title="Department approval required" subtitle="Review the officer's completion evidence before the citizen is asked to confirm.">
+                        <Card title="Department approval required" subtitle="Use the Resolution Approvals page to review completion evidence before citizen confirmation.">
                             <div className="space-y-3">{awaitingDepartment.map(renderQueueCard)}</div>
                         </Card>
                     )}
                     {awaitingCitizen.length > 0 && (
-                        <Card title="Waiting for citizen confirmation" subtitle="The officer submitted completion details and before/after photos.">
+                        <Card title="Waiting for citizen confirmation" subtitle="The department approved the officer's completion; citizens have been notified to confirm.">
                             <div className="space-y-3">{awaitingCitizen.map(renderQueueCard)}</div>
                         </Card>
                     )}
