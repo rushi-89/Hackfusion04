@@ -81,6 +81,29 @@ export function AuthProvider({ children }) {
         return persistLogin(response.data);
     }, [persistLogin]);
 
+    const requestCitizenEmailOtp = useCallback(async ({ email, fullName }) => {
+        const response = await api.post("/api/auth/citizen/email/request-otp", {
+            email,
+            full_name: fullName || undefined,
+        });
+        return response.data;
+    }, []);
+
+    const verifyCitizenEmailOtp = useCallback(async ({ email, otp, password, fullName }) => {
+        const response = await api.post("/api/auth/citizen/email/verify", {
+            email,
+            otp,
+            password,
+            full_name: fullName || undefined,
+        });
+        return persistLogin(response.data);
+    }, [persistLogin]);
+
+    const citizenEmailLogin = useCallback(async ({ email, password }) => {
+        const response = await api.post("/api/auth/citizen/email/login", { email, password });
+        return persistLogin(response.data);
+    }, [persistLogin]);
+
     const staffLogin = useCallback(async ({ email, password, expectedRole }) => {
         const response = await api.post("/api/auth/staff/login", {
             email,
@@ -155,7 +178,7 @@ export function AuthProvider({ children }) {
             confirmStaffMfa,
             verifyStaffMfa,
         }),
-        [user, isLoading, logout, googleLogin, staffLogin, activateStaffAccount, setupStaffMfa, confirmStaffMfa, verifyStaffMfa]
+        [user, isLoading, logout, googleLogin, requestCitizenEmailOtp, verifyCitizenEmailOtp, citizenEmailLogin, staffLogin, activateStaffAccount, setupStaffMfa, confirmStaffMfa, verifyStaffMfa]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
