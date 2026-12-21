@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import hmac
 import os
 import secrets
 import smtplib
@@ -290,7 +291,7 @@ def request_citizen_email_code(
     code = f"{secrets.randbelow(1_000_000):06d}"
     record = CitizenEmailOTP(
         email=email,
-        code_hash=hash_password(code),
+        code_hash=hmac.new(os.getenv("JWT_SECRET_KEY", "").encode(), code.encode(), hashlib.sha256).hexdigest(),
         purpose="password_setup",
         expires_at=now + timedelta(minutes=10),
     )
@@ -322,7 +323,8 @@ def verify_citizen_email_code(
         raise HTTPException(status_code=400, detail="Verification code is invalid or expired.")
 
     record.attempts += 1
-    if not verify_password(payload.code, record.code_hash):
+    expected_hash = hmac.new(os.getenv("JWT_SECRET_KEY", "").encode(), payload.code.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected_hash, record.code_hash):
         db.commit()
         raise HTTPException(status_code=400, detail="Verification code is invalid or expired.")
 
