@@ -1,5 +1,10 @@
 import base64
 import hashlib
+import hmac
+import os
+import secrets
+import smtplib
+from email.message import EmailMessage
 from io import BytesIO
 
 import qrcode
@@ -20,6 +25,7 @@ from app.dependencies import (
     get_mfa_setup_user,
 )
 from app.models.role_profiles import Citizen, DepartmentAdmin, Officer
+from app.models.citizen_email_otp import CitizenEmailOTP
 from app.models.user import User
 from app.models.user_security import StaffInvitation, UserMFA
 from app.security.mfa import (
@@ -434,3 +440,161 @@ def verify_staff_mfa(
     db.commit()
 
     return _access_response(current_user, db)
+
+
+class CitizenEmailOTPRequest(BaseModel):
+    email: EmailStr
+    full_name: str | None = Field(default=None, min_length=2, max_length=100)
+
+
+class CitizenEmailOTPVerify(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\\d{6}$")
+    password: str = Field(min_length=12, max_length=1024)
+    full_name: str | None = Field(default=None, min_length=2, max_length=100)
+
+
+class CitizenEmailLoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=1024)
+
+
+def _send_citizen_otp(email: str, otp: str) -> None:
+    host = os.getenv("SMTP_HOST")
+    username = os.getenv("SMTP_USERNAME")
+    password = os.getenv("SMTP_PASSWORD")
+    sender = os.getenv("EMAIL_FROM") or username
+    port = int(os.getenv("SMTP_PORT", "587"))
+    if not all([host, username, password, sender]):
+        raise HTTPException(
+            status_code=503,
+            detail="Email login is not configured yet. Please use Google sign-in or contact support.",
+        )
+
+    message = EmailMessage()
+    message["Subject"] = "Your GrievSathi verification code"
+    message["From"] = sender
+    message["To"] = email
+    message.set_content(
+        f"Your GrievSathi verification code is {otp}. "
+        "It expires in 10 minutes. Do not share this code with anyone."
+    )
+    try:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            server.starttls()
+            server.login(username, password)
+            server.send_message(message)
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="We could not send the verification email. Please try again later.",
+        )
+
+
+def _otp_digest(email: str, otp: str) -> str:
+    secret = os.getenv("JWT_SECRET_KEY", "")
+    return hashlib.sha256(f"{email}:{otp}:{secret}".encode("utf-8")).hexdigest()
+
+
+@router.post("/citizen/email/request-otp")
+def request_citizen_email_otp(
+    payload: CitizenEmailOTPRequest,
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).lower().strip()
+    existing_user = db.query(User).filter(User.email == email).first()
+    # Never disclose whether an email belongs to a staff account.
+    if existing_user and existing_user.role != "citizen":
+        return {"message": "If this address can be used for citizen access, a verification code will be sent."}
+
+    challenge = db.query(CitizenEmailOTP).filter(CitizenEmailOTP.email == email).first()
+    now = datetime.now(timezone.utc)
+    if challenge and challenge.created_at:
+        created_at = challenge.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if (now - created_at).total_seconds() < 60:
+            raise HTTPException(status_code=429, detail="Please wait 60 seconds before requesting another code.")
+
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    _send_citizen_otp(email, otp)
+    expires_at = now + timedelta(minutes=10)
+    if challenge:
+        challenge.otp_hash = _otp_digest(email, otp)
+        challenge.expires_at = expires_at
+        challenge.attempts = 0
+        challenge.created_at = now
+    else:
+        db.add(CitizenEmailOTP(
+            email=email,
+            otp_hash=_otp_digest(email, otp),
+            expires_at=expires_at,
+            attempts=0,
+            created_at=now,
+        ))
+    db.commit()
+    return {"message": "If this address can be used for citizen access, a verification code has been sent."}
+
+
+@router.post("/citizen/email/verify")
+def verify_citizen_email_otp(
+    payload: CitizenEmailOTPVerify,
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).lower().strip()
+    challenge = db.query(CitizenEmailOTP).filter(CitizenEmailOTP.email == email).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not challenge:
+        raise HTTPException(status_code=400, detail="Verification code is invalid or expired.")
+    expiry = challenge.expires_at
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    if expiry <= now or challenge.attempts >= 5:
+        db.delete(challenge)
+        db.commit()
+        raise HTTPException(status_code=400, detail="Verification code is invalid or expired.")
+    if not hmac.compare_digest(challenge.otp_hash, _otp_digest(email, payload.otp)):
+        challenge.attempts += 1
+        db.commit()
+        raise HTTPException(status_code=400, detail="Verification code is incorrect.")
+
+    user = db.query(User).filter(User.email == email).with_for_update().first()
+    if user and (user.role != "citizen" or not user.is_active):
+        raise HTTPException(status_code=403, detail="This account cannot use citizen login.")
+    if not user:
+        user = User(
+            full_name=(payload.full_name or email.split("@")[0]).strip(),
+            email=email,
+            role="citizen",
+            is_active=True,
+        )
+        db.add(user)
+        db.flush()
+    elif payload.full_name and not user.full_name:
+        user.full_name = payload.full_name.strip()
+
+    user.hashed_password = hash_password(payload.password)
+    citizen_profile = db.query(Citizen).filter(Citizen.user_id == user.id).first()
+    if not citizen_profile:
+        db.add(Citizen(user_id=user.id))
+    db.delete(challenge)
+    db.commit()
+    db.refresh(user)
+    return _access_response(user, db)
+
+
+@router.post("/citizen/email/login")
+def citizen_email_login(
+    payload: CitizenEmailLoginRequest,
+    db: Session = Depends(get_db),
+):
+    email = str(payload.email).lower().strip()
+    user = db.query(User).filter(User.email == email).first()
+    if (
+        not user
+        or user.role != "citizen"
+        or not user.is_active
+        or not verify_password(payload.password, user.hashed_password)
+    ):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    return _access_response(user, db)
