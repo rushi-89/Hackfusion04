@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -270,7 +271,12 @@ def assign_grievance(
         raise HTTPException(status_code=403, detail="Only department admins can assign grievance work.")
 
     department_id = _department_id_for_admin(db, current_user)
-    grievance = _get_grievance(db, grievance_id)
+    # Lock the grievance row so concurrent assignment requests are serialized.
+    grievance = db.query(Grievance).filter(
+        Grievance.id == grievance_id
+    ).with_for_update().first()
+    if not grievance:
+        raise HTTPException(status_code=404, detail="Grievance not found.")
     if grievance.department_id != department_id:
         raise HTTPException(status_code=404, detail="Grievance not found in your department.")
     if grievance.status not in {"submitted", "assigned"}:
@@ -291,9 +297,11 @@ def assign_grievance(
 
     resolution = db.query(Resolution).filter(
         Resolution.grievance_id == grievance.id
-    ).first()
-    if resolution and resolution.status in {"in_progress", "awaiting_citizen", "resolved"}:
-        raise HTTPException(status_code=409, detail="Work has already started. This task cannot be reassigned.")
+    ).with_for_update().first()
+    if resolution and resolution.status in {
+        "in_progress", "awaiting_department", "awaiting_citizen", "resolved"
+    }:
+        raise HTTPException(status_code=409, detail="Work has already started or completion is under review. This task cannot be reassigned.")
 
     previous_officer_id = resolution.assigned_officer_id if resolution else None
     if resolution is None:
@@ -319,7 +327,11 @@ def assign_grievance(
             f"You have been assigned grievance #{grievance.id}: {grievance.title}.")
     _notify_grievance_citizens(db, grievance, "assignment", "Officer assigned",
             f"An officer has been assigned to grievance #{grievance.id}.")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This grievance was assigned by another request. Refresh and try again.")
     db.refresh(resolution)
     return _resolution_payload(db, resolution)
 
