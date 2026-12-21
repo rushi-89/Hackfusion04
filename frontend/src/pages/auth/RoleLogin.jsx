@@ -230,7 +230,7 @@ function RoleLogin() {
         {isCitizen && citizenMode === "verify" && (
           <form onSubmit={handleVerifyCitizenCode} className="space-y-4">
             <p className="text-sm text-slate-600">Enter the six-digit code sent to {email}. It expires in 10 minutes.</p>
-            <input inputMode="numeric" autoComplete="one-time-code" required value={citizenCode} onChange={(event) => setCitizenCode(event.target.value.replace(/\\D/g, "").slice(0, 6))} maxLength={6} placeholder="123456" className="w-full rounded-xl border border-slate-200 px-3 py-3 text-center font-mono text-lg tracking-[0.4em]" />
+            <input inputMode="numeric" autoComplete="one-time-code" required value={citizenCode} onChange={(event) => setCitizenCode(event.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} placeholder="123456" className="w-full rounded-xl border border-slate-200 px-3 py-3 text-center font-mono text-lg tracking-[0.4em]" />
             <button type="submit" disabled={loading || citizenCode.length !== 6 || password.length < 12} className="w-full rounded-xl bg-sage px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{loading ? "Verifying..." : "Verify email and continue"}</button>
             <button type="button" onClick={() => { setCitizenMode("setup"); setCitizenCode(""); setError(""); }} className="w-full text-sm text-slate-500">Change email or resend code</button>
           </form>
