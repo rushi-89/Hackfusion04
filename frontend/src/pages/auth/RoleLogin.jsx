@@ -21,11 +21,15 @@ function RoleLogin() {
   const config = CONFIG[routeRole];
   const expectedRole = ROLE_VALUE[routeRole];
   const isCitizen = routeRole === "citizen";
-  const { user, googleLogin, staffLogin, setupStaffMfa, confirmStaffMfa, verifyStaffMfa } = useAuth();
+  const { user, googleLogin, citizenEmailLogin, requestCitizenEmailOtp, verifyCitizenEmailOtp, staffLogin, setupStaffMfa, confirmStaffMfa, verifyStaffMfa } = useAuth();
   const navigate = useNavigate();
 
   const [stage, setStage] = useState("credentials");
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [citizenPasswordMode, setCitizenPasswordMode] = useState("login");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otp, setOtp] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [setupToken, setSetupToken] = useState("");
@@ -53,6 +57,27 @@ function RoleLogin() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCitizenEmailLogin = async (event) => {
+    event.preventDefault(); setError(""); setLoading(true);
+    try { const account = await citizenEmailLogin({ email, password }); if (account.role !== "citizen") throw new Error("This account does not have citizen access."); navigate(ROLE_HOME.citizen, { replace: true }); }
+    catch (err) { showError(err, "Unable to sign in. Please check your email and password."); }
+    finally { setLoading(false); }
+  };
+
+  const handleRequestCitizenOtp = async (event) => {
+    event.preventDefault(); setError(""); setLoading(true);
+    try { await requestCitizenEmailOtp({ email, fullName }); setOtpSent(true); }
+    catch (err) { showError(err, "Unable to send the verification code."); }
+    finally { setLoading(false); }
+  };
+
+  const handleVerifyCitizenOtp = async (event) => {
+    event.preventDefault(); setError(""); setLoading(true);
+    try { const account = await verifyCitizenEmailOtp({ email, otp, password, fullName }); if (account.role !== "citizen") throw new Error("This account does not have citizen access."); navigate(ROLE_HOME.citizen, { replace: true }); }
+    catch (err) { showError(err, "Unable to verify your email. Please check the code and try again."); }
+    finally { setLoading(false); }
   };
 
   const handleStaffLogin = async (event) => {
