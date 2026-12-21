@@ -5,13 +5,17 @@ import Button from "../../components/common/Button";
 import Notice from "../../components/common/Notice";
 import { Input, Textarea } from "../../components/common/FormFields";
 import { getErrorMessage } from "../../utils/errors";
+import { getCategories } from "../../services/categoryService";
 
 
-const EMPTY_FORM = { title: "", description: "", location: "" };
+const EMPTY_FORM = { title: "", description: "", location: "", category_code: "" };
 
 function SubmitGrievance() {
     const [form, setForm] = useState(EMPTY_FORM);
     const [submitting, setSubmitting] = useState(false);
+    const [categories, setCategories] = useState([]);
+    const [categoriesLoading, setCategoriesLoading] = useState(true);
+    const [categoryError, setCategoryError] = useState("");
     const [error, setError] = useState("");
     const [submitted, setSubmitted] = useState(null);
     const [matches, setMatches] = useState([]);
@@ -24,6 +28,21 @@ function SubmitGrievance() {
 
     useEffect(() => () => {
         recognitionRef.current?.stop();
+    }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+        getCategories()
+            .then((items) => {
+                if (!cancelled) setCategories(Array.isArray(items) ? items : []);
+            })
+            .catch((err) => {
+                if (!cancelled) setCategoryError(getErrorMessage(err));
+            })
+            .finally(() => {
+                if (!cancelled) setCategoriesLoading(false);
+            });
+        return () => { cancelled = true; };
     }, []);
 
     const toggleSpeechInput = () => {
@@ -110,6 +129,7 @@ function SubmitGrievance() {
                 title: form.title.trim(),
                 description: form.description.trim(),
                 location: form.location.trim(),
+                category_code: form.category_code,
             });
             setSubmitted(response.data);
             setForm(EMPTY_FORM);
@@ -183,7 +203,7 @@ function SubmitGrievance() {
             <div>
                 <h1 className="text-2xl font-bold text-slate-800">Submit a Grievance</h1>
                 <p className="mt-2 text-sm text-slate-500">
-                    Describe the issue and where it happened. GrievSathi AI will identify the category and responsible department for you.
+                    Describe the issue, select its official category, and tell us where it happened. GrievSathi will apply the category's policy before routing it.
                 </p>
             </div>
 
@@ -194,6 +214,30 @@ function SubmitGrievance() {
                         <h2 className="font-semibold">Complaint Information</h2>
                         <p className="text-xs text-slate-500">Our AI agents will classify and route your complaint.</p>
                     </div>
+                </div>
+
+                <div>
+                    <label htmlFor="grievance-category" className="mb-1.5 block text-sm font-medium text-slate-700">
+                        Grievance category <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                        id="grievance-category"
+                        name="category_code"
+                        value={form.category_code}
+                        onChange={handleChange}
+                        required
+                        disabled={categoriesLoading || categories.length === 0}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm outline-none focus:border-sage disabled:bg-slate-50"
+                    >
+                        <option value="">{categoriesLoading ? "Loading categories..." : "Select the category related to your issue"}</option>
+                        {categories.map((category) => (
+                            <option key={category.category_code} value={category.category_code}>
+                                {category.category} — {category.subcategory}
+                            </option>
+                        ))}
+                    </select>
+                    {categoryError && <p role="alert" className="mt-2 text-xs text-red-600">Unable to load categories: {categoryError}</p>}
+                    {!categoriesLoading && !categoryError && categories.length === 0 && <p className="mt-2 text-xs text-red-600">No categories are available. Please contact the administrator.</p>}
                 </div>
 
                 <Input
@@ -258,13 +302,13 @@ function SubmitGrievance() {
                     </div>}
                 </div>
                 <Notice tone="info">
-                    You do not need to choose a category. The AI agents will match your complaint with the official category master. Sensitive or uncertain cases are checked by the System Admin before department routing.
+                    Your selected category is checked against the official category master. Sensitive cases are still sent to the System Admin for review before department routing.
                 </Notice>
 
                 {error && <Notice tone="error">{error}</Notice>}
 
                 <div className="flex justify-end border-t border-beige pt-5">
-                    <Button type="submit" icon={Send} loading={submitting}>
+                    <Button type="submit" icon={Send} loading={submitting} disabled={categoriesLoading || categories.length === 0 || !form.category_code}>
                         Submit grievance
                     </Button>
                 </div>
