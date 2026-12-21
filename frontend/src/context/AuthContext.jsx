@@ -107,34 +107,6 @@ export function AuthProvider({ children }) {
         return response.data;
     }, []);
 
-    const setupStaffMfa = useCallback(async (setupToken) => {
-        const response = await api.post(
-            "/api/auth/staff/mfa/setup",
-            {},
-            { headers: { Authorization: `Bearer ${setupToken}` } }
-        );
-        return response.data;
-    }, []);
-
-    const confirmStaffMfa = useCallback(async (setupToken, code) => {
-        const response = await api.post(
-            "/api/auth/staff/mfa/confirm",
-            { code },
-            { headers: { Authorization: `Bearer ${setupToken}` } }
-        );
-        const account = persistLogin(response.data);
-        return account;
-    }, [persistLogin]);
-
-    const verifyStaffMfa = useCallback(async (mfaToken, code) => {
-        const response = await api.post(
-            "/api/auth/staff/mfa/verify",
-            { code },
-            { headers: { Authorization: `Bearer ${mfaToken}` } }
-        );
-        return persistLogin(response.data);
-    }, [persistLogin]);
-
     const logout = useCallback(() => {
         // Prevent an in-flight /me request from restoring a previous account.
         sessionVersionRef.current += 1;
@@ -151,11 +123,8 @@ export function AuthProvider({ children }) {
             googleLogin,
             staffLogin,
             activateStaffAccount,
-            setupStaffMfa,
-            confirmStaffMfa,
-            verifyStaffMfa,
         }),
-        [user, isLoading, logout, googleLogin, staffLogin, activateStaffAccount, setupStaffMfa, confirmStaffMfa, verifyStaffMfa]
+        [user, isLoading, logout, googleLogin, staffLogin, activateStaffAccount]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
