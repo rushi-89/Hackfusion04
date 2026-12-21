@@ -56,6 +56,8 @@ function SubmitGrievance() {
             if (transcript) {
                 setForm((current) => ({ ...current, description: current.description.trim() ? current.description.trim() + " " + transcript : transcript }));
                 setMatches([]);
+                setClassification(null);
+                setSelectedCategory("");
                 setError("");
                 setSpeechMessage("Speech added to your complaint. You can edit the text before submitting.");
             }
