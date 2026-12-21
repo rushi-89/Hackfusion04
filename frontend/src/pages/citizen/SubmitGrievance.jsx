@@ -20,10 +20,15 @@ function SubmitGrievance() {
     const [speechLanguage, setSpeechLanguage] = useState("mr-IN");
     const [isListening, setIsListening] = useState(false);
     const [speechMessage, setSpeechMessage] = useState("");
+    const [categories, setCategories] = useState([]);
+    const [classification, setClassification] = useState(null);
+    const [selectedCategory, setSelectedCategory] = useState("");
+    const [classifying, setClassifying] = useState(false);
     const recognitionRef = useRef(null);
 
-    useEffect(() => () => {
-        recognitionRef.current?.stop();
+    useEffect(() => {
+        api.get("/api/categories/").then((response) => setCategories(response.data || [])).catch(() => setCategories([]));
+        return () => recognitionRef.current?.stop();
     }, []);
 
     const toggleSpeechInput = () => {
@@ -78,6 +83,8 @@ function SubmitGrievance() {
         const { name, value } = event.target;
         setForm((current) => ({ ...current, [name]: value }));
         setMatches([]);
+        setClassification(null);
+        setSelectedCategory("");
         setError("");
     };
 
@@ -101,6 +108,28 @@ function SubmitGrievance() {
         } catch (err) { setError(getErrorMessage(err)); }
         finally { setCheckingMatches(false); }
     };
+    const classifyComplaint = async () => {
+        setClassifying(true);
+        setError("");
+        setClassification(null);
+        setSelectedCategory("");
+        try {
+            const response = await api.post("/api/grievances/classify", {
+                title: form.title.trim(),
+                description: form.description.trim(),
+                location: form.location.trim(),
+            });
+            const result = response.data;
+            setClassification(result);
+            if (result.suggested_category?.category_code) setSelectedCategory(result.suggested_category.category_code);
+            if (!result.suggested_category) setError("AI could not confidently suggest a category. Please select the correct category manually.");
+        } catch (err) {
+            setError(getErrorMessage(err));
+        } finally {
+            setClassifying(false);
+        }
+    };
+
     const handleSubmit = async (event) => {
         event.preventDefault();
         setSubmitting(true);
@@ -110,6 +139,7 @@ function SubmitGrievance() {
                 title: form.title.trim(),
                 description: form.description.trim(),
                 location: form.location.trim(),
+                confirmed_category_code: selectedCategory || null,
             });
             setSubmitted(response.data);
             setForm(EMPTY_FORM);
@@ -242,6 +272,24 @@ function SubmitGrievance() {
                     required
                 />
 
+                <div className="rounded-xl border border-beige bg-cream/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div><p className="text-sm font-semibold text-slate-800">AI category suggestion</p><p className="mt-1 text-xs text-slate-500">Analyse complaints written in Marathi, Hindi or English.</p></div>
+                        <Button type="button" variant="secondary" onClick={classifyComplaint} loading={classifying} disabled={form.title.trim().length < 3 || form.description.trim().length < 10 || form.location.trim().length < 2}>Analyse complaint</Button>
+                    </div>
+                    {classification?.suggested_category && <div className="mt-3 rounded-lg border border-sage/30 bg-white p-3">
+                        <p className="text-xs text-slate-500">AI suggested category</p>
+                        <p className="mt-1 text-sm font-semibold text-slate-800">{classification.suggested_category.category} — {classification.suggested_category.subcategory}</p>
+                        <p className="mt-1 text-xs text-slate-600">Department: {classification.suggested_category.department_name || "Not available"} · Confidence: {Math.round((classification.confidence || 0) * 100)}%</p>
+                    </div>}
+                    <label htmlFor="confirmed-category" className="mt-3 block text-sm font-medium text-slate-700">Confirm or choose the correct category</label>
+                    <select id="confirmed-category" value={selectedCategory} onChange={(event) => setSelectedCategory(event.target.value)} className="mt-1 w-full rounded-lg border border-beige bg-white px-3 py-2 text-sm text-slate-700">
+                        <option value="">Select a category (optional)</option>
+                        {categories.map((item) => <option key={item.category_code} value={item.category_code}>{item.category_code} — {item.category} / {item.subcategory}</option>)}
+                    </select>
+                    {selectedCategory && <p className="mt-2 text-xs text-slate-600">Your selected category is checked against policy before routing.</p>}
+                </div>
+
                 <div className="border-t border-beige pt-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div><p className="text-sm font-semibold text-slate-800">Check for an existing complaint</p><p className="mt-1 text-xs text-slate-500">Find open reports about the same issue and add your support instead of creating a duplicate.</p></div>
@@ -258,7 +306,7 @@ function SubmitGrievance() {
                     </div>}
                 </div>
                 <Notice tone="info">
-                    You do not need to choose a category. The AI agents will match your complaint with the official category master. Sensitive or uncertain cases are checked by the System Admin before department routing.
+                    AI can suggest a category in Marathi, Hindi or English. Confirm or correct it above. Sensitive or uncertain cases are still checked by the System Admin.
                 </Notice>
 
                 {error && <Notice tone="error">{error}</Notice>}
