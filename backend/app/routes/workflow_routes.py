@@ -498,7 +498,13 @@ def confirm_resolution(
     ).first() is not None
     if not is_original_citizen and not is_supporter:
         raise HTTPException(status_code=404, detail="Grievance not found.")
-    resolution = _get_resolution(db, grievance_id)
+    # Serialize citizen confirmations so only one request can transition the
+    # resolution and emit the final notifications.
+    resolution = db.query(Resolution).filter(
+        Resolution.grievance_id == grievance.id
+    ).with_for_update().first()
+    if not resolution:
+        raise HTTPException(status_code=404, detail="Resolution not found.")
     if resolution.status != "awaiting_citizen":
         raise HTTPException(status_code=409, detail="This grievance is not waiting for citizen confirmation.")
     resolution.status = "resolved"
