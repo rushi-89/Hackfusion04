@@ -4,6 +4,7 @@ from sqlalchemy import or_
 from rapidfuzz import fuzz
 
 from app.ai.pipeline import grievance_pipeline
+from app.ai.nodes.policy import policy_agent
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.grievance import Grievance
@@ -44,6 +45,46 @@ def _similarity_score(title: str, description: str, location: str, grievance: Gr
     text_score = fuzz.token_set_ratio(incoming_text, existing_text)
     location_score = fuzz.token_set_ratio(location.lower(), (grievance.location or "").lower())
     return round(text_score * 0.75 + location_score * 0.25)
+
+
+@router.post("/classify")
+def classify_grievance(data: GrievanceCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Return a multilingual AI category suggestion without creating a grievance."""
+    if current_user.role != "citizen":
+        raise HTTPException(status_code=403, detail="Only citizens can classify a grievance.")
+    state = {
+        "citizen_id": current_user.id,
+        "title": data.title.strip(),
+        "description": data.description.strip(),
+        "location": data.location.strip(),
+        "errors": [],
+        "audit_actions": [],
+    }
+    try:
+        state = grievance_pipeline(state)
+    except Exception as exc:
+        state.setdefault("errors", []).append(f"AI pipeline error: {exc}")
+        state["requires_human_review"] = True
+        state["category_match_status"] = "error"
+
+    code = state.get("category_code")
+    category = db.query(GrievanceCategory).filter(
+        GrievanceCategory.category_code == code
+    ).first() if code else None
+    return {
+        "suggested_category": ({
+            "category_code": category.category_code,
+            "category": category.category,
+            "subcategory": category.subcategory,
+            "department_id": category.responsible_department_id,
+            "department_name": category.responsible_department,
+        } if category else None),
+        "confidence": state.get("confidence", 0),
+        "category_match_status": state.get("category_match_status", "error"),
+        "requires_human_review": bool(state.get("requires_human_review", True)),
+        "human_review_reason": state.get("human_review_reason", ""),
+        "errors": state.get("errors", []),
+    }
 
 
 @router.post("/similar")
@@ -118,6 +159,23 @@ def create_grievance(
 
     category = None
     category_code = state.get("category_code")
+    if grievance_data.confirmed_category_code:
+        confirmed = db.query(GrievanceCategory).filter(
+            GrievanceCategory.category_code == grievance_data.confirmed_category_code.strip().upper()
+        ).first()
+        if not confirmed:
+            raise HTTPException(status_code=422, detail="The selected category is not in the official category master.")
+        # Citizen confirmation selects the official category, but policy is rerun
+        # against the original complaint and can still require System Admin review.
+        state["category_code"] = confirmed.category_code
+        state["category_match_status"] = "matched"
+        state["category_match_details"] = {
+            **(state.get("category_match_details") or {}),
+            "citizen_confirmed": True,
+            "confirmed_category_code": confirmed.category_code,
+        }
+        state = policy_agent(state)
+        category_code = confirmed.category_code
     if category_code:
         category = db.query(GrievanceCategory).filter(
             GrievanceCategory.category_code == category_code
