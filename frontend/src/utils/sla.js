@@ -2,9 +2,8 @@ import { isResolved } from "./status";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// SLA tracking needs a creation timestamp. The current GrievanceResponse schema
-// does not return `created_at`, so this reports `available: false` until the
-// backend exposes it — it never fabricates dates.
+// SLA tracking uses the grievance creation timestamp returned by GrievanceResponse.
+// If either timestamp or the category SLA is missing, do not fabricate a due date.
 export function getSlaInfo(grievance) {
     const slaDays = grievance.slaDays ?? null;
     if (!grievance.created_at || !slaDays) {
