@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, JSON, Float
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.sql import func
 from app.database import Base
 
@@ -12,6 +13,13 @@ class Grievance(Base):
     description = Column(Text, nullable=False)
     category_code = Column(String(20), nullable=True)
     location = Column(String(255), nullable=True)
+    # Optional GPS coordinates supplied by the citizen/device. Text location
+    # remains supported for existing clients and records.
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+    # Active-case vector is separate from historical grievance embeddings.
+    incident_embedding = Column(Vector(768), nullable=True)
+    incident_embedding_model = Column(String(100), nullable=True)
     status = Column(String(30), default="submitted")
     priority = Column(String(20), default="medium")
     is_sensitive = Column(Boolean, default=False)
