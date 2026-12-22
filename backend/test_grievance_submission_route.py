@@ -26,9 +26,9 @@ class FakeQuery:
         return None
 
     def all(self):
-        if self.model is SystemAdmin:
+        if self.model is SystemAdmin.user_id:
             return [(user_id,) for user_id in self.admins.get("system", [])]
-        if self.model is DepartmentAdmin:
+        if self.model is DepartmentAdmin.user_id:
             return [(user_id,) for user_id in self.admins.get("department", [])]
         return []
 
@@ -213,7 +213,7 @@ class GrievanceSubmissionRouteTests(unittest.TestCase):
         self.assertEqual(result.department_id, 2)
 
     def test_invalid_manual_category_is_rejected(self):
-        db = FakeDB(self.category)
+        db = FakeDB(category=None)
         data = SimpleNamespace(**vars(self.data))
         data.category_code = "INVALID"
 
