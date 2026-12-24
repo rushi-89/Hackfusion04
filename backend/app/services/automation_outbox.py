@@ -11,6 +11,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.database import SessionLocal
 from app.models.workflow import AutomationOutbox
+from app.services.observability import observe_step, safe_update
 
 logger = logging.getLogger(__name__)
 
@@ -155,15 +156,30 @@ def dispatch_automation_event(event_id: str) -> None:
             return
         db.commit()
 
-    try:
-        response = httpx.post(
-            webhook_url,
-            json=payload,
-            headers={"X-GrievSathi-Secret": webhook_secret},
-            timeout=httpx.Timeout(20.0, connect=10.0),
-        )
-        response.raise_for_status()
-    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+    with observe_step(
+        "n8n-email-webhook-dispatch",
+        input_data={
+            "event_type": event.event_type,
+            "attempt": event.attempt_count,
+        },
+        metadata={
+            "workflow": "grievance_email_automation",
+            "event_id": event.event_id,
+            "delivery_attempt_id": event.delivery_attempt_id,
+            "destination": "n8n",
+        },
+    ) as dispatch_observation:
+        try:
+            response = httpx.post(
+                webhook_url,
+                json=payload,
+                headers={"X-GrievSathi-Secret": webhook_secret},
+                timeout=httpx.Timeout(20.0, connect=10.0),
+            )
+            response.raise_for_status()
+            safe_update(dispatch_observation, output={"status": "accepted_by_n8n", "http_status": response.status_code})
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            safe_update(dispatch_observation, output={"status": "connection_failed", "error_type": type(exc).__name__})
         # A connection failure means n8n could not be reached, so retry is safe.
         with SessionLocal() as db:
             event = (
