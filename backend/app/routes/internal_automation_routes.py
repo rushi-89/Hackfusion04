@@ -14,6 +14,7 @@ from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.user import User
 from app.models.workflow import AutomationOutbox
+from app.services.observability import observe_step, safe_update
 from app.services.automation_outbox import (
     apply_delivery_receipt,
     dispatch_automation_event,
@@ -62,14 +63,32 @@ def record_automation_delivery_receipt(
     if not event:
         raise HTTPException(status_code=404, detail="Automation event not found.")
 
-    matched = apply_delivery_receipt(
-        event,
-        payload.outcome,
-        delivery_attempt_id=payload.delivery_attempt_id,
-        error=payload.error,
-        now=datetime.now(timezone.utc),
-    )
-    db.commit()
+    with observe_step(
+        "email-delivery-receipt",
+        input_data={"event_type": event.event_type, "outcome": payload.outcome},
+        metadata={
+            "workflow": "grievance_email_automation",
+            "event_id": event.event_id,
+            "delivery_attempt_id": payload.delivery_attempt_id,
+            "source": "n8n_brevo_callback",
+        },
+    ) as receipt_observation:
+        matched = apply_delivery_receipt(
+            event,
+            payload.outcome,
+            delivery_attempt_id=payload.delivery_attempt_id,
+            error=payload.error,
+            now=datetime.now(timezone.utc),
+        )
+        db.commit()
+        safe_update(
+            receipt_observation,
+            output={
+                "receipt_applied": matched,
+                "delivery_status": event.status,
+                "retry_scheduled": event.status == "pending",
+            },
+        )
     return {
         "event_id": event.event_id,
         "status": event.status,
