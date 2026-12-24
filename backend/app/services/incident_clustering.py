@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from rapidfuzz import fuzz
-from sqlalchemy import text
+from sqlalchemy import text as sql_text
 
 from app.ai.embeddings import EMBEDDING_MODEL, embed_text, embed_texts
 from app.models.grievance import Grievance
@@ -447,8 +447,8 @@ def cluster_grievance(db: Session, grievance: Grievance) -> dict:
     if not has_gps and not normalized_address:
         return _skip("missing_or_insufficient_address")
 
-    text = _grievance_text(grievance.title, grievance.description)
-    if len(text) < 10:
+    complaint_text = _grievance_text(grievance.title, grievance.description)
+    if len(complaint_text) < 10:
         return _skip("missing_grievance_text")
 
     # Serialize submissions for one department/category on PostgreSQL. Without
@@ -461,7 +461,7 @@ def cluster_grievance(db: Session, grievance: Grievance) -> dict:
                 f"{grievance.category_code}"
             )
             db.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+                sql_text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
                 {"lock_key": lock_key},
             )
     except AttributeError:
@@ -485,7 +485,7 @@ def cluster_grievance(db: Session, grievance: Grievance) -> dict:
     # disable grouping entirely: tightly bounded lexical matching is used only
     # when the incoming or candidate embedding is unavailable.
     try:
-        grievance_vector = embed_text(text, task_type="RETRIEVAL_DOCUMENT")
+        grievance_vector = embed_text(complaint_text, task_type="RETRIEVAL_DOCUMENT")
         if len(grievance_vector) != VECTOR_DIMENSIONS:
             raise ValueError("Unexpected incident embedding dimensions.")
     except Exception as exc:

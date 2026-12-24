@@ -20,6 +20,18 @@ class EmbeddingRetryTests(unittest.TestCase):
         self.assertEqual(provider.embed_query.call_count, 2)
         sleep.assert_called_once()
 
+    def test_retries_503_wrapped_by_langchain(self):
+        wrapped = RuntimeError("Error embedding content")
+        wrapped.__cause__ = type("ServerError", (Exception,), {"code": 503})("busy")
+        provider = Mock()
+        provider.embed_query.side_effect = [wrapped, [0.1] * embeddings.EMBEDDING_DIMENSIONS]
+        with patch.object(embeddings, "_client", return_value=provider), patch.object(
+            embeddings.time, "sleep"
+        ):
+            embeddings.embed_text("water supply issue")
+
+        self.assertEqual(provider.embed_query.call_count, 2)
+
     def test_does_not_retry_non_transient_400(self):
         provider = Mock()
         provider.embed_query.side_effect = type(

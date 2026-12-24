@@ -628,5 +628,17 @@ class IncidentClusteringUnitTests(unittest.TestCase):
         self.assertEqual(TIME_WINDOW_HOURS, 72)
 
 
+class PostgresLockTests(unittest.TestCase):
+    def test_postgres_advisory_lock_reaches_embedding(self):
+        db = MagicMock()
+        db.get_bind.return_value.dialect.name = "postgresql"
+        db.query.return_value.filter.return_value.first.return_value = None
+        with patch("app.services.incident_clustering.embed_text", return_value=VECTOR) as embed:
+            cluster_grievance(db, make_grievance())
+
+        embed.assert_called_once()
+        self.assertIn("pg_advisory_xact_lock", str(db.execute.call_args.args[0]))
+
+
 if __name__ == "__main__":
     unittest.main()

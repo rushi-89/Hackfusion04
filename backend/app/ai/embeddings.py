@@ -23,25 +23,18 @@ class EmbeddingServiceError(RuntimeError):
 
 
 def _is_retryable_embedding_error(exc: Exception) -> bool:
-    """Retry only transient provider/network failures, never auth or bad requests."""
-    status = getattr(exc, "status_code", None)
-    if status is None:
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-    if status is None:
-        status = getattr(exc, "code", None)
-
-    try:
-        status = int(status)
-    except (TypeError, ValueError):
-        status = None
-
-    if status in {429, 500, 502, 503, 504}:
-        return True
-
-    name = type(exc).__name__.lower()
-    return any(token in name for token in (
-        "timeout", "connectionerror", "connecterror", "temporarilyunavailable"
-    ))
+    """Retry transient failures, looking through LangChain's error wrapper."""
+    while exc is not None:
+        status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+        if status in {429, 500, 502, 503, 504}:
+            return True
+        name = type(exc).__name__.lower()
+        if any(token in name for token in (
+            "timeout", "connectionerror", "connecterror", "temporarilyunavailable"
+        )):
+            return True
+        exc = exc.__cause__
+    return False
 
 
 def _with_transient_retries(operation, *, operation_name: str):
