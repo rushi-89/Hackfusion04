@@ -179,3 +179,136 @@ def trace_grievance_submission(function):
             return result
 
     return wrapped
+
+
+
+def fetch_observability_dashboard(days: int = 7, limit: int = 500) -> dict:
+    """Fetch bounded, privacy-minimized Langfuse observations for the admin dashboard."""
+    import base64
+    from datetime import datetime, timedelta, timezone
+
+    import httpx
+
+    public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+    secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
+    if not _enabled() or not public_key or not secret_key:
+        return {"available": False, "reason": "Langfuse is not configured.", "metrics": {}, "traces": []}
+
+    base_url = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com").rstrip("/")
+    project_id = os.getenv("LANGFUSE_PROJECT_ID", "").strip()
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=max(1, min(int(days), 30)))
+    params = {
+        "fromStartTime": start.isoformat(),
+        "toStartTime": now.isoformat(),
+        "limit": max(1, min(int(limit), 1000)),
+        "fields": "core,basic,io,metadata,trace_context",
+    }
+    headers = {}
+    if project_id:
+        headers["langfuse-project-id"] = project_id
+
+    try:
+        response = httpx.get(
+            f"{base_url}/api/public/v2/observations",
+            params=params,
+            auth=(public_key, secret_key),
+            headers=headers,
+            timeout=httpx.Timeout(15.0, connect=5.0),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        rows = payload.get("data", []) if isinstance(payload, dict) else []
+        if not isinstance(rows, list):
+            rows = []
+    except Exception as exc:
+        logger.warning("Langfuse dashboard read failed: %s", type(exc).__name__)
+        return {"available": False, "reason": "Unable to retrieve Langfuse observations.", "metrics": {}, "traces": []}
+
+    grouped = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        trace_id = row.get("traceId")
+        if not trace_id:
+            continue
+        item = grouped.setdefault(trace_id, {"trace_id": trace_id, "observations": [], "root": None})
+        # Keep only operational metadata and non-sensitive fields in the dashboard response.
+        observation = {
+            "id": row.get("id"),
+            "name": row.get("name") or "Unnamed observation",
+            "type": row.get("type"),
+            "start_time": row.get("startTime"),
+            "end_time": row.get("endTime"),
+            "level": row.get("level"),
+            "status_message": None,
+            "metadata": row.get("metadata") if isinstance(row.get("metadata"), dict) else {},
+        }
+        output = row.get("output")
+        if isinstance(output, dict):
+            observation["status"] = output.get("status") or output.get("delivery_status")
+            observation["delivery_status"] = output.get("delivery_status")
+        elif isinstance(output, str):
+            # Avoid returning raw model or user content from observation output.
+            observation["status"] = "error" if row.get("level") == "ERROR" else None
+        item["observations"].append(observation)
+        if row.get("parentObservationId") is None:
+            item["root"] = row
+
+    traces = []
+    failed = 0
+    durations = []
+    email_delivered = 0
+    email_failed = 0
+    for trace_id, item in grouped.items():
+        root = item.get("root")
+        if root is None:
+            continue
+        start_time = root.get("startTime")
+        end_time = root.get("endTime")
+        duration_ms = None
+        try:
+            if start_time and end_time:
+                duration_ms = max(0, (datetime.fromisoformat(end_time.replace("Z", "+00:00")) - datetime.fromisoformat(start_time.replace("Z", "+00:00"))).total_seconds() * 1000)
+                durations.append(duration_ms)
+        except (TypeError, ValueError):
+            pass
+        level = root.get("level") or "DEFAULT"
+        is_failed = level == "ERROR"
+        failed += int(is_failed)
+        children = item["observations"]
+        for child in children:
+            if child["name"] == "email-delivery-receipt":
+                if child.get("delivery_status") == "delivered" or child.get("status") == "delivered":
+                    email_delivered += 1
+                elif child.get("level") == "ERROR" or child.get("status") in {"failed", "bounced", "rejected"}:
+                    email_failed += 1
+        trace_url = f"{base_url}/project/{project_id}/traces/{trace_id}" if project_id else None
+        traces.append({
+            "trace_id": trace_id,
+            "name": root.get("name") or "Unnamed trace",
+            "start_time": start_time,
+            "duration_ms": round(duration_ms, 1) if duration_ms is not None else None,
+            "status": "failed" if is_failed else "completed",
+            "observation_count": len(children),
+            "observations": sorted(children, key=lambda value: value.get("start_time") or ""),
+            "trace_url": trace_url,
+        })
+
+    traces.sort(key=lambda value: value.get("start_time") or "", reverse=True)
+    total = len(traces)
+    return {
+        "available": True,
+        "range_days": max(1, min(int(days), 30)),
+        "metrics": {
+            "total_traces": total,
+            "successful_traces": total - failed,
+            "failed_traces": failed,
+            "average_duration_ms": round(sum(durations) / len(durations), 1) if durations else None,
+            "emails_delivered": email_delivered,
+            "emails_failed": email_failed,
+        },
+        "traces": traces[:100],
+        "truncated": len(rows) >= params["limit"],
+        "updated_at": now.isoformat(),
+    }
