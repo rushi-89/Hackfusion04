@@ -507,6 +507,10 @@ def cluster_grievance(db: Session, grievance: Grievance) -> dict:
         .filter(
             Incident.status.in_(ACTIVE_INCIDENT_STATUSES),
             Incident.last_reported_at >= cutoff,
+            # Department is a hard isolation boundary: semantic similarity
+            # must never link unrelated public issues handled by different
+            # departments (for example, earthquakes to water-pipeline incidents).
+            Incident.department_id == grievance.department_id,
         )
         .order_by(Incident.last_reported_at.desc())
         .limit(200)
