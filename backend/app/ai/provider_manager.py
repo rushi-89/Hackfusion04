@@ -65,11 +65,7 @@ def generate_intake_result(
                     ),
                 )
                 parsed = parse_and_validate(response.text)
-                safe_update(generation, output={
-                    "category_code": parsed.get("category_code"),
-                    "confidence": parsed.get("confidence"),
-                    "urgency": parsed.get("urgency"),
-                })
+                safe_update(generation, output=_safe_generation_summary(parsed))
             return parsed, "gemini", None
         except Exception as exc:
             gemini_failure = type(exc).__name__
