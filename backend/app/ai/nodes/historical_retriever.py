@@ -136,6 +136,8 @@ def historical_retriever(state: GrievanceState, db=None, top_k: int = DEFAULT_TO
         state["historical_retrieval_status"] = "unavailable"
         # Record only the exception class; never expose provider/database messages.
         state["historical_retrieval_error_type"] = type(exc).__name__
+        cause = exc.__cause__
+        state["historical_retrieval_cause_type"] = type(cause).__name__ if cause else None
         state["historical_retrieval_error"] = (
             "Historical evidence could not be loaded; the normal intake and policy workflow continues."
         )
