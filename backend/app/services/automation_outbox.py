@@ -158,10 +158,7 @@ def dispatch_automation_event(event_id: str) -> None:
 
     with observe_step(
         "n8n-email-webhook-dispatch",
-        input_data={
-            "event_type": event.event_type,
-            "attempt": event.attempt_count,
-        },
+        input_data={"event_type": event.event_type, "attempt": event.attempt_count},
         metadata={
             "workflow": "grievance_email_automation",
             "event_id": event.event_id,
@@ -177,45 +174,55 @@ def dispatch_automation_event(event_id: str) -> None:
                 timeout=httpx.Timeout(20.0, connect=10.0),
             )
             response.raise_for_status()
-            safe_update(dispatch_observation, output={"status": "accepted_by_n8n", "http_status": response.status_code})
+            safe_update(
+                dispatch_observation,
+                output={"status": "accepted_by_n8n", "http_status": response.status_code},
+            )
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-            safe_update(dispatch_observation, output={"status": "connection_failed", "error_type": type(exc).__name__})
-        # A connection failure means n8n could not be reached, so retry is safe.
-        with SessionLocal() as db:
-            event = (
-                db.query(AutomationOutbox)
-                .filter(AutomationOutbox.event_id == event_id)
-                .with_for_update()
-                .first()
+            safe_update(
+                dispatch_observation,
+                output={"status": "connection_failed", "error_type": type(exc).__name__},
             )
-            if event and event.status == "dispatching":
-                _schedule_dispatch_retry(
-                    event,
-                    f"{type(exc).__name__}: {str(exc)}",
-                    datetime.now(timezone.utc),
+            # A connection failure means n8n could not be reached, so retry is safe.
+            with SessionLocal() as db:
+                event = (
+                    db.query(AutomationOutbox)
+                    .filter(AutomationOutbox.event_id == event_id)
+                    .with_for_update()
+                    .first()
                 )
-                db.commit()
-        logger.warning("Automation event %s could not connect to n8n: %s", event_id, exc)
-        return
-    except Exception as exc:
-        # After request transmission, an acknowledgement failure is ambiguous:
-        # n8n may have accepted the event. Require manual review to avoid duplicates.
-        with SessionLocal() as db:
-            event = (
-                db.query(AutomationOutbox)
-                .filter(AutomationOutbox.event_id == event_id)
-                .with_for_update()
-                .first()
+                if event and event.status == "dispatching":
+                    _schedule_dispatch_retry(
+                        event,
+                        f"{type(exc).__name__}: {str(exc)}",
+                        datetime.now(timezone.utc),
+                    )
+                    db.commit()
+            logger.warning("Automation event %s could not connect to n8n: %s", event_id, exc)
+            return
+        except Exception as exc:
+            safe_update(
+                dispatch_observation,
+                output={"status": "delivery_unknown", "error_type": type(exc).__name__},
             )
-            if event and event.status == "dispatching":
-                event.status = "delivery_unknown"
-                event.next_attempt_at = None
-                event.last_error = (
-                    f"n8n acknowledgement was ambiguous: {type(exc).__name__}: {str(exc)}"
-                )[:1000]
-                db.commit()
-        logger.warning("Automation event %s has ambiguous n8n delivery: %s", event_id, exc)
-        return
+            # After request transmission, an acknowledgement failure is ambiguous:
+            # n8n may have accepted the event. Require manual review to avoid duplicates.
+            with SessionLocal() as db:
+                event = (
+                    db.query(AutomationOutbox)
+                    .filter(AutomationOutbox.event_id == event_id)
+                    .with_for_update()
+                    .first()
+                )
+                if event and event.status == "dispatching":
+                    event.status = "delivery_unknown"
+                    event.next_attempt_at = None
+                    event.last_error = (
+                        f"n8n acknowledgement was ambiguous: {type(exc).__name__}: {str(exc)}"
+                    )[:1000]
+                    db.commit()
+            logger.warning("Automation event %s has ambiguous n8n delivery: %s", event_id, exc)
+            return
 
     with SessionLocal() as db:
         event = (
