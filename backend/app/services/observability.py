@@ -60,6 +60,7 @@ def observe_step(
     input_data: dict | None = None,
     metadata: dict | None = None,
     as_type: str = "span",
+    trace_context: dict | None = None,
 ) -> Iterator[Any]:
     """Create a nested observation when configured, otherwise act as a no-op."""
     client = _get_client()
@@ -75,6 +76,7 @@ def observe_step(
             name=name,
             input=input_data or {},
             metadata=metadata or {},
+            trace_context=trace_context or None,
         )
         observation = manager.__enter__()
     except Exception:
@@ -110,6 +112,9 @@ def current_trace_context() -> dict:
         if not trace_id:
             return {}
         context = {"trace_id": trace_id}
+        parent_span_id = client.get_current_observation_id()
+        if parent_span_id:
+            context["parent_span_id"] = parent_span_id
         project_id = os.getenv("LANGFUSE_PROJECT_ID", "").strip()
         if project_id:
             base_url = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com").rstrip("/")
@@ -118,6 +123,17 @@ def current_trace_context() -> dict:
     except Exception:
         logger.debug("Langfuse trace context is unavailable.", exc_info=True)
         return {}
+
+
+def flush_observability() -> None:
+    """Flush buffered Langfuse observations after background/callback work."""
+    client = _get_client()
+    if client is None:
+        return
+    try:
+        client.flush()
+    except Exception:
+        logger.warning("Langfuse flush failed; application processing continues.", exc_info=True)
 
 
 def _safe_submission_input(data: Any) -> dict:
