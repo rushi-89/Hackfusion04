@@ -606,10 +606,6 @@ def list_observability_traces(
                 "timestamp": trace.get("timestamp"),
                 "latency": latency,
                 "status": "failed" if is_failed else "recorded",
-                "input": trace.get("input") if isinstance(trace.get("input"), dict) else {},
-                "output": output,
-                "metadata": trace.get("metadata") if isinstance(trace.get("metadata"), dict) else {},
-                "user_id": None,
             })
 
         project_id = os.getenv("LANGFUSE_PROJECT_ID", "").strip()
