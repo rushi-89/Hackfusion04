@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.database import SessionLocal
 from app.models.workflow import AutomationOutbox
-from app.services.observability import observe_step, safe_update
+from app.services.observability import current_trace_context, flush_observability, observe_step, safe_update
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +85,8 @@ def queue_automation_event(db, event_type: str, data: dict) -> AutomationOutbox:
         "event": event_type,
         "occurred_at": datetime.now(timezone.utc).isoformat(),
         "data": data,
+        # Preserve only Langfuse correlation IDs inside the encrypted outbox payload.
+        "_observability": current_trace_context(),
     }
     encrypted = _fernet().encrypt(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -98,6 +100,23 @@ def queue_automation_event(db, event_type: str, data: dict) -> AutomationOutbox:
     db.add(event)
     db.flush()
     return event
+
+
+def get_automation_event_trace_context(event) -> dict:
+    """Read the encrypted Langfuse correlation context for a receipt callback."""
+    try:
+        payload = json.loads(
+            _fernet().decrypt(event.payload_encrypted.encode("ascii")).decode("utf-8")
+        )
+        context = payload.get("_observability") or {}
+        return {
+            key: context[key]
+            for key in ("trace_id", "parent_span_id")
+            if isinstance(context.get(key), str) and context[key]
+        }
+    except (InvalidToken, ValueError, RuntimeError, TypeError):
+        logger.warning("Could not read Langfuse context for automation event %s.", event.event_id)
+        return {}
 
 
 def _schedule_dispatch_retry(event, error: str, now) -> None:
@@ -154,17 +173,23 @@ def dispatch_automation_event(event_id: str) -> None:
             db.commit()
             logger.exception("Automation event %s could not be decrypted.", event_id)
             return
+        event_type = event.event_type
+        attempt_count = event.attempt_count
+        trace_context = payload.pop("_observability", {})
+        event_identifier = event.event_id
+        attempt_identifier = event.delivery_attempt_id
         db.commit()
 
     with observe_step(
         "n8n-email-webhook-dispatch",
-        input_data={"event_type": event.event_type, "attempt": event.attempt_count},
+        input_data={"event_type": event_type, "attempt": attempt_count},
         metadata={
             "workflow": "grievance_email_automation",
-            "event_id": event.event_id,
-            "delivery_attempt_id": event.delivery_attempt_id,
+            "event_id": event_identifier,
+            "delivery_attempt_id": attempt_identifier,
             "destination": "n8n",
         },
+        trace_context=trace_context,
     ) as dispatch_observation:
         try:
             response = httpx.post(
@@ -222,8 +247,10 @@ def dispatch_automation_event(event_id: str) -> None:
                     )[:1000]
                     db.commit()
             logger.warning("Automation event %s has ambiguous n8n delivery: %s", event_id, exc)
+            flush_observability()
             return
 
+    flush_observability()
     with SessionLocal() as db:
         event = (
             db.query(AutomationOutbox)
