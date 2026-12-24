@@ -24,6 +24,7 @@ from app.models.grievance_category import GrievanceCategory
 from app.models.workflow import Notification
 from app.services.automation_outbox import dispatch_automation_event
 from app.services.grievance_email_events import queue_grievance_status_email_event
+from app.services.incident_clustering import cluster_grievance
 
 
 router = APIRouter(prefix="/api/admin", tags=["System Administration"])
@@ -508,6 +509,24 @@ def review_grievance(
             db, grievance, previous_grievance_status, grievance.status
         )
         db.commit()
+        if action == "approve":
+            # Human approval is the explicit gate that permits a previously
+            # sensitive grievance to participate in incident grouping.
+            try:
+                clustering_result = cluster_grievance(
+                    db, grievance, allow_reviewed_sensitive=True
+                )
+                review_data = dict(grievance.ai_review_data or {})
+                review_data["incident_clustering"] = clustering_result
+                grievance.ai_review_data = review_data
+                db.commit()
+            except Exception:
+                db.rollback()
+                # Routing approval must remain successful even if embeddings or
+                # incident grouping are temporarily unavailable.
+                clustering_result = {"status": "failed"}
+        else:
+            clustering_result = None
         if email_event is not None and background_tasks is not None:
             background_tasks.add_task(dispatch_automation_event, email_event.event_id)
         db.refresh(grievance)
@@ -516,6 +535,7 @@ def review_grievance(
             "grievance_id": grievance.id,
             "status": grievance.status,
             "department_id": grievance.department_id,
+            "incident_clustering": clustering_result,
         }
     except HTTPException:
         db.rollback()
