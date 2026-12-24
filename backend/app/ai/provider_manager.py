@@ -1,5 +1,7 @@
 import logging
 import os
+import random
+import time
 from typing import Callable
 
 from dotenv import load_dotenv
@@ -15,6 +17,53 @@ logger = logging.getLogger(__name__)
 
 class AIProviderError(RuntimeError):
     """Raised when neither configured AI provider can complete intake."""
+
+
+def _is_retryable_generation_error(exc: Exception) -> bool:
+    """Recognize transient HTTP/provider failures through wrapped exceptions."""
+    pending = [exc]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        status = (
+            getattr(current, "status_code", None)
+            or getattr(current, "code", None)
+            or getattr(getattr(current, "response", None), "status_code", None)
+        )
+        try:
+            if int(status) in {429, 500, 502, 503, 504}:
+                return True
+        except (TypeError, ValueError):
+            pass
+        name = type(current).__name__.lower()
+        if any(token in name for token in (
+            "timeout", "connectionerror", "connecterror", "temporarilyunavailable"
+        )):
+            return True
+        pending.extend([getattr(current, "__cause__", None), getattr(current, "__context__", None)])
+    return False
+
+
+def _call_with_generation_retries(operation, *, operation_name: str):
+    """Retry only transient Gemini failures with bounded exponential backoff and jitter."""
+    max_retries = max(0, int(os.getenv("GRIEVSATHI_GENERATION_MAX_RETRIES", "2")))
+    base_delay = max(0.1, float(os.getenv("GRIEVSATHI_GENERATION_RETRY_BASE_SECONDS", "1")))
+    for attempt in range(max_retries + 1):
+        try:
+            return operation()
+        except Exception as exc:
+            if attempt >= max_retries or not _is_retryable_generation_error(exc):
+                raise
+            delay = base_delay * (2 ** attempt) + random.uniform(0, base_delay * 0.25)
+            logger.warning(
+                "Transient Gemini generation failure; retrying operation=%s "
+                "attempt=%s error_type=%s delay_seconds=%.2f",
+                operation_name, attempt + 1, type(exc).__name__, delay,
+            )
+            time.sleep(delay)
 
 
 def _safe_generation_summary(parsed: dict) -> dict:
@@ -55,14 +104,17 @@ def generate_intake_result(
                 metadata={"provider": "gemini", "model": model_name},
                 as_type="generation",
             ) as generation:
-                response = gemini_client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=gemini_response_schema,
-                        max_output_tokens=max_output_tokens,
+                response = _call_with_generation_retries(
+                    lambda: gemini_client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=gemini_response_schema,
+                            max_output_tokens=max_output_tokens,
+                        ),
                     ),
+                    operation_name="generate_intake_result",
                 )
                 parsed = parse_and_validate(response.text)
                 safe_update(generation, output=_safe_generation_summary(parsed))
