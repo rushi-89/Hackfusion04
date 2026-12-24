@@ -162,6 +162,36 @@ class IncidentClusteringUnitTests(unittest.TestCase):
         self.assertEqual(result["status"], "skipped")
         db.query.assert_not_called()
 
+    def test_reviewed_sensitive_grievance_can_be_clustered_when_explicitly_allowed(self):
+        db = db_with_candidates([])
+        grievance = make_grievance(
+            is_sensitive=True,
+            reviewed_by_user_id=7,
+            reviewed_at=datetime.now(timezone.utc),
+            status="submitted",
+        )
+        with patch(
+            "app.services.incident_clustering.embed_text",
+            return_value=VECTOR,
+        ):
+            result = cluster_grievance(
+                db, grievance, allow_reviewed_sensitive=True
+            )
+        self.assertEqual(result["status"], "created")
+
+    def test_sensitive_grievance_stays_blocked_without_review_permission(self):
+        db = MagicMock()
+        grievance = make_grievance(
+            is_sensitive=True,
+            reviewed_by_user_id=7,
+            reviewed_at=datetime.now(timezone.utc),
+            status="submitted",
+        )
+        with patch("app.services.incident_clustering.embed_text") as embed:
+            result = cluster_grievance(db, grievance)
+        embed.assert_not_called()
+        self.assertEqual(result["status"], "skipped")
+
     def test_address_normalization_handles_case_punctuation_and_repeated_city(self):
         left = _normalize_address("Shivaji Nagar, Nanded, Nanded, Nanded")
         right = _normalize_address("  shivaji nagar nanded ")
