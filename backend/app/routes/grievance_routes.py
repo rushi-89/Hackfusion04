@@ -351,16 +351,26 @@ def create_grievance(
                     # cannot roll back an otherwise valid citizen grievance.
                     with db.begin_nested():
                         incident_result = cluster_grievance(db, new_grievance)
-                except Exception:
+                except Exception as exc:
+                    cause = exc.__cause__ or exc.__context__
                     logger.exception(
-                        "Incident clustering failed for grievance_id=%s; grievance submission will continue.",
+                        "Incident clustering failed for grievance_id=%s error_type=%s cause_type=%s; grievance submission will continue.",
                         new_grievance.id,
+                        type(exc).__name__,
+                        type(cause).__name__ if cause else None,
                     )
-                    incident_result = {"status": "error", "reason": "clustering_internal_error"}
+                    incident_result = {
+                        "status": "error",
+                        "reason": "clustering_internal_error",
+                        "error_type": type(exc).__name__,
+                        "cause_type": type(cause).__name__ if cause else None,
+                    }
                 safe_update(grouping_observation, output={
                     "status": incident_result.get("status"),
                     "incident_id": incident_result.get("incident_id"),
                     "reason": incident_result.get("reason"),
+                    "error_type": incident_result.get("error_type"),
+                    "cause_type": incident_result.get("cause_type"),
                 })
             if incident_result.get("status") == "skipped":
                 logger.warning(
