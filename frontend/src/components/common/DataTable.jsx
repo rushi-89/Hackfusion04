@@ -21,7 +21,7 @@ function DataTable({ columns, rows, rowKey = "id", onRowClick, emptyMessage = "N
                         <tr
                             key={row[rowKey]}
                             onClick={onRowClick ? () => onRowClick(row) : undefined}
-                            className={`border-b border-beige/60 last:border-0 ${onRowClick ? "cursor-pointer hover:bg-cream/70" : ""} transition`}
+                            className={`border-b border-beige/60 last:border-0 transition-colors duration-150 hover:bg-cream/45 focus-within:bg-cream/60 ${onRowClick ? "cursor-pointer hover:bg-cream/70" : ""}`}
                         >
                             {columns.map((c) => (
                                 <td key={c.key} className={`px-4 py-3.5 align-middle ${c.className || ""}`}>

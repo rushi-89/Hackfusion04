@@ -9,9 +9,9 @@ function StatCard({ title, value, detail, icon: Icon, tone = "sage", demo = fals
     };
 
     return (
-        <div className="rounded-2xl border border-beige bg-white p-5 shadow-sm transition hover:shadow-md">
+        <div className="group rounded-2xl border border-beige bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-sage/40 hover:shadow-md motion-reduce:transition-none">
             <div className="flex items-center justify-between">
-                <div className={`rounded-xl p-3 ${tones[tone]}`}>
+                <div className={`rounded-xl p-3 transition-transform duration-200 group-hover:-translate-y-0.5 ${tones[tone]}`}>
                     <Icon size={21} />
                 </div>
                 {demo && <DemoBadge label="Demo" />}

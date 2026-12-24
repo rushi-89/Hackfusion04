@@ -92,11 +92,11 @@ function RoleLogin() {
               <p className="text-sm text-slate-600">{t(config.description)}</p>
             </div>
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-slate-700">{t("Official email address")}</label>
-              <input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@department.gov" className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sage" />
+              <label htmlFor="staff-email" className="mb-1.5 block text-sm font-medium text-slate-700">{t("Official email address")}</label>
+              <input id="staff-email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@department.gov" className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none transition focus:border-sage focus:ring-2 focus:ring-sage/20" />
             </div>
             <PasswordInput label={t("Password")} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" placeholder={t("Your account password")} />
-            <button type="submit" disabled={loading} className="w-full rounded-xl bg-sage px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{loading ? t("Signing in...") : t("Continue")}</button>
+            <button type="submit" disabled={loading} aria-busy={loading} className="w-full rounded-xl bg-sage px-4 py-3 text-sm font-semibold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-sage/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 disabled:transform-none motion-reduce:transition-none">{loading ? t("Signing in...") : t("Continue")}</button>
             <p className="text-xs leading-5 text-slate-500">{t("Staff accounts are created by the System Admin. Use your invitation link to activate your account.")}</p>
           </form>
         )}

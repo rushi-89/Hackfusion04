@@ -36,3 +36,58 @@ body {
   .citizen-portal-enter, .citizen-hero-mark, .citizen-portal-success { animation: none !important; }
   .citizen-portal-icon, .citizen-portal-card, .citizen-portal-card * { transition-duration: .01ms !important; }
 }
+
+/* GrievSathi interaction layer: shared feedback and accessibility */
+:where(a[href], button, [role="button"], input, select, textarea) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(a[href], button, [role="button"]):focus-visible {
+  outline: 2px solid #778872;
+  outline-offset: 3px;
+}
+
+:where(button:not(:disabled), [role="button"]:not([aria-disabled="true"])):active {
+  transform: scale(0.985);
+}
+
+:where(input, select, textarea) {
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+:where(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: #778872;
+  box-shadow: 0 0 0 3px rgb(119 136 114 / 16%);
+}
+
+:where(input, select, textarea):disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.form-field:focus-within > label {
+  color: #61755f;
+}
+
+.form-field:has([aria-invalid="true"]) > label {
+  color: #b91c1c;
+}
+
+.ui-dialog-enter {
+  animation: ui-dialog-enter 180ms ease-out both;
+}
+
+@keyframes ui-dialog-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(a[href], button, [role="button"], input, select, textarea),
+  .ui-dialog-enter {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

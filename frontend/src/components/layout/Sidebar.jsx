@@ -36,7 +36,7 @@ function Sidebar({ sidebarOpen, setSidebarOpen }) {
                     </div>
 
                     <button
-                        className="lg:hidden"
+                        className="rounded-lg p-2 transition hover:bg-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 active:scale-95 lg:hidden"
                         aria-label="Close menu"
                         onClick={() => setSidebarOpen(false)}
                     >
@@ -59,7 +59,7 @@ function Sidebar({ sidebarOpen, setSidebarOpen }) {
                                     end={item.end}
                                     onClick={() => setSidebarOpen(false)}
                                     className={({ isActive }) =>
-                                        `flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${isActive
+                                        `flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 active:scale-[0.99] ${isActive
                                             ? "bg-sage text-white shadow-sm"
                                             : "text-slate-600 hover:bg-cream hover:text-sage"
                                         }`
@@ -76,7 +76,7 @@ function Sidebar({ sidebarOpen, setSidebarOpen }) {
                 <div className="border-t border-beige p-5">
                     <button
                         onClick={handleLogout}
-                        className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-600 transition hover:bg-cream hover:text-sage"
+                        className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-600 transition duration-200 hover:bg-cream hover:text-sage focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 active:scale-[0.99]"
                     >
                         <LogOut size={19} />
                         {t("Logout")}

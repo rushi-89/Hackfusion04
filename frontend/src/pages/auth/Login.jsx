@@ -22,7 +22,7 @@ function Login() {
     <AuthLayout title="Choose your login" subtitle="Select the account type you want to use to continue to GrievSathi.">
       <div className="space-y-3">
         {LOGIN_OPTIONS.map(({ path, title, description, icon: Icon, tone }) => (
-          <Link key={path} to={path} className="group flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-sage hover:shadow-md">
+          <Link key={path} to={path} className="group flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 transition duration-200 hover:-translate-y-0.5 hover:border-sage hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 active:scale-[0.99] motion-reduce:transition-none">
             <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon size={22} /></span>
             <span className="min-w-0 flex-1">
               <span className="block font-semibold text-slate-800">{t(title)}</span>

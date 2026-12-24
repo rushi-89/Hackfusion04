@@ -27,7 +27,7 @@ function Button({
     type = "button",
     ...rest
 }) {
-    const classes = `inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${VARIANTS[variant]} ${SIZES[size]} ${className}`;
+    const classes = `inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 disabled:transform-none motion-reduce:transition-none ${VARIANTS[variant]} ${SIZES[size]} ${className}`;
     const content = (
         <>
             {loading ? <LoaderCircle size={16} className="animate-spin" /> : Icon && <Icon size={16} />}
@@ -37,14 +37,14 @@ function Button({
 
     if (to) {
         return (
-            <Link to={to} className={classes} {...rest}>
+            <Link to={to} aria-busy={loading || undefined} className={classes} {...rest}>
                 {content}
             </Link>
         );
     }
 
     return (
-        <button type={type} disabled={disabled || loading} className={classes} {...rest}>
+        <button type={type} disabled={disabled || loading} aria-busy={loading || undefined} className={classes} {...rest}>
             {content}
         </button>
     );

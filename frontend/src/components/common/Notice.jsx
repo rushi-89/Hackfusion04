@@ -10,7 +10,7 @@ const TONES = {
 function Notice({ tone = "info", title, children, className = "" }) {
     const { box, icon: Icon } = TONES[tone];
     return (
-        <div className={`flex gap-3 rounded-xl border p-4 text-sm ${box} ${className}`}>
+        <div role={tone === "error" ? "alert" : "status"} aria-live={tone === "error" ? "assertive" : "polite"} className={`flex gap-3 rounded-xl border p-4 text-sm ${box} ${className}`}>
             <Icon size={18} className="mt-0.5 shrink-0" />
             <div className="min-w-0">
                 {title && <p className="font-semibold">{title}</p>}

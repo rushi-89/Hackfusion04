@@ -30,7 +30,7 @@ function Navbar({ setSidebarOpen }) {
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-beige bg-cream/95 px-5 backdrop-blur sm:px-8">
             <div className="flex items-center gap-3">
                 <button
-                    className="rounded-lg p-2 hover:bg-white lg:hidden"
+                    className="rounded-lg p-2 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 active:scale-95 lg:hidden"
                     aria-label="Open menu"
                     onClick={() => setSidebarOpen(true)}
                 >
@@ -48,7 +48,7 @@ function Navbar({ setSidebarOpen }) {
                 <Link
                     to={NOTIFICATION_HOME[user.role] || "/"}
                     aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
-                    className="relative rounded-full bg-white p-2.5 text-sage shadow-sm transition hover:shadow-md"
+                    className="relative rounded-full bg-white p-2.5 text-sage shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 active:scale-95"
                 >
                     <Bell size={19} />
                     {unreadCount > 0 && (

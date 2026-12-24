@@ -47,7 +47,7 @@ function AuthLayout({ title, subtitle, children }) {
 
             <main className="relative flex items-center justify-center px-5 pb-5 pt-24 sm:p-10 sm:pt-24">
                 <div className="absolute right-5 top-5 z-20 sm:right-8 sm:top-8"><LanguageSwitcher /></div>
-                <div className="w-full max-w-md">
+                <div className="ui-dialog-enter w-full max-w-md">
                     <h1 className="mb-6 text-2xl font-bold text-sage lg:hidden">GrievSathi</h1>
                     <h2 className="text-2xl font-bold text-slate-800">{t(title)}</h2>
                     <p className="mt-1.5 text-sm text-slate-500">{t(subtitle)}</p>
