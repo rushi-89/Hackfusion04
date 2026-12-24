@@ -425,7 +425,12 @@ def _persist_standalone_link(
     ))
 
 
-def cluster_grievance(db: Session, grievance: Grievance) -> dict:
+def cluster_grievance(
+    db: Session,
+    grievance: Grievance,
+    *,
+    allow_reviewed_sensitive: bool = False,
+) -> dict:
     """Create a root incident or link this individual grievance to one.
 
     Requires the same responsible department, an active incident within 72 hours,
@@ -437,7 +442,13 @@ def cluster_grievance(db: Session, grievance: Grievance) -> dict:
     savepoint so a clustering error never rolls back grievance submission.
     """
     if (
-        grievance.requires_human_review or grievance.is_sensitive
+        grievance.requires_human_review
+        or (grievance.is_sensitive and not (
+            allow_reviewed_sensitive
+            and grievance.reviewed_by_user_id is not None
+            and grievance.reviewed_at is not None
+            and grievance.status == "submitted"
+        ))
         or grievance.identity_hiding or not grievance.category_code
     ):
         return _skip("protected_or_missing_category")
