@@ -224,6 +224,7 @@ def dispatch_automation_event(event_id: str) -> None:
                     )
                     db.commit()
             logger.warning("Automation event %s could not connect to n8n: %s", event_id, exc)
+            flush_observability()
             return
         except Exception as exc:
             safe_update(
