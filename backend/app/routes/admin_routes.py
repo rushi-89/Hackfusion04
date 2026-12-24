@@ -2,6 +2,8 @@ import hashlib
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
+
+import httpx
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -543,3 +545,101 @@ def review_grievance(
     except Exception:
         db.rollback()
         raise HTTPException(status_code=500, detail="Unable to complete grievance review.")
+
+
+@router.get("/observability/traces")
+def list_observability_traces(
+    limit: int = 25,
+    page: int = 1,
+    db: Session = Depends(get_db),
+    system_admin: User = Depends(require_system_admin),
+):
+    """Return real Langfuse traces and derived operational metrics to System Admin."""
+    del db  # Authentication is enforced by require_system_admin; no DB data is needed.
+    if not 1 <= limit <= 100 or page < 1:
+        raise HTTPException(status_code=422, detail="Invalid pagination values.")
+
+    public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+    secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
+    base_url = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com").strip().rstrip("/")
+    if (
+        os.getenv("LANGFUSE_ENABLED", "true").strip().lower() in {"0", "false", "no"}
+        or not public_key
+        or not secret_key
+    ):
+        return {
+            "available": False,
+            "message": "Langfuse is not configured for this environment.",
+            "traces": [],
+            "metrics": {"total": 0, "successful": 0, "failed": 0, "average_latency_seconds": None},
+        }
+
+    try:
+        response = httpx.get(
+            f"{base_url}/api/public/traces",
+            params={"page": page, "limit": limit},
+            auth=(public_key, secret_key),
+            timeout=httpx.Timeout(15.0, connect=5.0),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        raw_traces = payload.get("data", []) if isinstance(payload, dict) else []
+        traces = []
+        successful = 0
+        failed = 0
+        latencies = []
+
+        for trace in raw_traces:
+            if not isinstance(trace, dict):
+                continue
+            output = trace.get("output") if isinstance(trace.get("output"), dict) else {}
+            status = str(output.get("status") or trace.get("status") or "recorded").lower()
+            is_failed = status in {"failed", "error"}
+            failed += int(is_failed)
+            successful += int(not is_failed)
+            latency = trace.get("latency")
+            if isinstance(latency, (int, float)) and latency >= 0:
+                latencies.append(float(latency))
+            traces.append({
+                "id": trace.get("id"),
+                "name": trace.get("name") or "Unnamed trace",
+                "timestamp": trace.get("timestamp"),
+                "latency": latency,
+                "status": "failed" if is_failed else "recorded",
+                "input": trace.get("input") if isinstance(trace.get("input"), dict) else {},
+                "output": output,
+                "metadata": trace.get("metadata") if isinstance(trace.get("metadata"), dict) else {},
+                "user_id": None,
+            })
+
+        project_id = os.getenv("LANGFUSE_PROJECT_ID", "").strip()
+        trace_base = f"{base_url}/project/{project_id}/traces" if project_id else None
+        for trace in traces:
+            trace["trace_url"] = f"{trace_base}/{trace['id']}" if trace_base and trace.get("id") else None
+
+        return {
+            "available": True,
+            "traces": traces,
+            "pagination": {
+                "page": page,
+                "limit": limit,
+                "total_items": payload.get("meta", {}).get("totalItems") if isinstance(payload, dict) and isinstance(payload.get("meta"), dict) else None,
+            },
+            "metrics": {
+                "total": len(traces),
+                "successful": successful,
+                "failed": failed,
+                "average_latency_seconds": round(sum(latencies) / len(latencies), 3) if latencies else None,
+            },
+        }
+    except httpx.HTTPStatusError as exc:
+        logger_status = exc.response.status_code
+        raise HTTPException(
+            status_code=502,
+            detail=f"Langfuse API returned HTTP {logger_status}. Check the project API keys and base URL.",
+        ) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve observability data from Langfuse right now.",
+        ) from exc
