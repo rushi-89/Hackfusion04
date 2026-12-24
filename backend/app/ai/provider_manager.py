@@ -17,6 +17,15 @@ class AIProviderError(RuntimeError):
     """Raised when neither configured AI provider can complete intake."""
 
 
+def _safe_generation_summary(parsed: dict) -> dict:
+    """Return schema-specific, non-PII fields for intake or civic-gate traces."""
+    allowed_fields = (
+        "category_code", "confidence", "urgency",
+        "is_civic_grievance", "relevance_status", "matched_domain",
+    )
+    return {key: parsed[key] for key in allowed_fields if key in parsed}
+
+
 def generate_intake_result(
     prompt: str,
     gemini_response_schema: dict,
@@ -117,11 +126,7 @@ def generate_intake_result(
 
             response_text = response.choices[0].message.content
             parsed = parse_and_validate(response_text)
-            safe_update(generation, output={
-                "category_code": parsed.get("category_code"),
-                "confidence": parsed.get("confidence"),
-                "urgency": parsed.get("urgency"),
-            })
+            safe_update(generation, output=_safe_generation_summary(parsed))
         return parsed, "groq", gemini_failure
 
     except Exception as exc:
