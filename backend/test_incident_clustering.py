@@ -65,6 +65,7 @@ def db_with_candidates(candidates, standalone=None, existing_link=None):
     def query_for(model):
         query = MagicMock()
         if model is Incident:
+            db.incident_query = query
             query.filter.return_value.order_by.return_value.limit.return_value.all.return_value = candidates
         elif model is Grievance:
             query.outerjoin.return_value.filter.return_value.order_by.return_value.limit.return_value.all.return_value = standalone or []
@@ -116,6 +117,25 @@ class IncidentClusteringUnitTests(unittest.TestCase):
         self.assertAlmostEqual(_cosine_similarity([1.0, 0.0], [0.0, 1.0]), 0.0)
         self.assertEqual(_cosine_similarity([1.0], [1.0, 2.0]), 0.0)
 
+
+    def test_incident_candidates_are_scoped_to_responsible_department(self):
+        db = db_with_candidates([])
+        grievance = make_grievance(department_id=19)
+
+        with patch(
+            "app.services.incident_clustering.embed_text",
+            return_value=VECTOR,
+        ):
+            result = cluster_grievance(db, grievance)
+
+        self.assertEqual(result["status"], "created")
+        filter_args = db.incident_query.filter.call_args.args
+        department_filters = [
+            expression for expression in filter_args
+            if getattr(getattr(expression, "left", None), "key", None) == "department_id"
+        ]
+        self.assertTrue(department_filters)
+        self.assertEqual(department_filters[0].right.value, 19)
 
     def test_clustering_retry_does_not_create_a_second_link(self):
         existing = SimpleNamespace(
