@@ -6,6 +6,7 @@ psycopg[binary]
 python-dotenv
 pandas
 google-genai
+langchain-google-genai>=4.6,<5
 groq
 rapidfuzz
 alembic
