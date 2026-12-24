@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from app.ai.provider_manager import AIProviderError, generate_intake_result
+from app.ai.provider_manager import (AIProviderError, _safe_generation_summary, generate_intake_result)
 
 
 VALID_RESULT = {
@@ -26,6 +26,22 @@ def parse_json(text):
 
 
 class AIProviderFailoverTests(unittest.TestCase):
+    def test_generation_summary_supports_civic_relevance_schema(self):
+        summary = _safe_generation_summary({
+            "is_civic_grievance": True,
+            "relevance_status": "in_scope",
+            "matched_domain": "Water Supply",
+            "relevance_reason": "Public water supply issue",
+        })
+        self.assertEqual(summary, {
+            "is_civic_grievance": True,
+            "relevance_status": "in_scope",
+            "matched_domain": "Water Supply",
+        })
+        self.assertNotIn("category_code", summary)
+        self.assertNotIn("confidence", summary)
+        self.assertNotIn("urgency", summary)
+
     def test_gemini_success_does_not_call_groq(self):
         with patch.dict(
             os.environ,
