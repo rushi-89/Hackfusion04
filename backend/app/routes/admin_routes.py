@@ -554,17 +554,17 @@ def list_observability_traces(
     db: Session = Depends(get_db),
     system_admin: User = Depends(require_system_admin),
 ):
-    """Return real Langfuse traces and derived operational metrics to System Admin."""
-    del db  # Authentication is enforced by require_system_admin; no DB data is needed.
+    """Return real Langfuse v4 observations grouped into trace rows for System Admin."""
+    del db
     if not 1 <= limit <= 100 or page < 1:
         raise HTTPException(status_code=422, detail="Invalid pagination values.")
 
-    public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+    project_id = os.getenv("LANGFUSE_PROJECT_ID", "").strip()
     secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
     base_url = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com").strip().rstrip("/")
     if (
         os.getenv("LANGFUSE_ENABLED", "true").strip().lower() in {"0", "false", "no"}
-        or not public_key
+        or not project_id
         or not secret_key
     ):
         return {
@@ -574,65 +574,102 @@ def list_observability_traces(
             "metrics": {"total": 0, "successful": 0, "failed": 0, "average_latency_seconds": None},
         }
 
+    now = datetime.now(timezone.utc)
+    from_time = now - timedelta(days=1)
     try:
         response = httpx.get(
-            f"{base_url}/api/public/traces",
-            params={"page": page, "limit": limit},
-            auth=(public_key, secret_key),
-            timeout=httpx.Timeout(15.0, connect=5.0),
+            f"{base_url}/api/public/v2/observations",
+            params={
+                "fromStartTime": from_time.isoformat(),
+                "toStartTime": now.isoformat(),
+                "limit": 1000,
+                "fields": "core,basic,trace_context",
+            },
+            auth=(project_id, secret_key),
+            headers={"langfuse-project-id": project_id},
+            timeout=httpx.Timeout(20.0, connect=5.0),
         )
         response.raise_for_status()
         payload = response.json()
-        raw_traces = payload.get("data", []) if isinstance(payload, dict) else []
-        traces = []
-        successful = 0
-        failed = 0
-        latencies = []
+        observation_rows = payload.get("data", []) if isinstance(payload, dict) else []
+        grouped = {}
 
-        for trace in raw_traces:
-            if not isinstance(trace, dict):
+        for observation in observation_rows:
+            if not isinstance(observation, dict):
                 continue
-            output = trace.get("output") if isinstance(trace.get("output"), dict) else {}
-            status = str(output.get("status") or trace.get("status") or "recorded").lower()
-            is_failed = status in {"failed", "error"}
-            failed += int(is_failed)
-            successful += int(not is_failed)
-            latency = trace.get("latency")
-            if isinstance(latency, (int, float)) and latency >= 0:
-                latencies.append(float(latency))
-            traces.append({
-                "id": trace.get("id"),
-                "name": trace.get("name") or "Unnamed trace",
-                "timestamp": trace.get("timestamp"),
-                "latency": latency,
-                "status": "failed" if is_failed else "recorded",
+            trace_id = observation.get("traceId")
+            if not trace_id:
+                continue
+            item = grouped.setdefault(trace_id, {
+                "id": trace_id,
+                "name": observation.get("traceName") or None,
+                "timestamp": observation.get("startTime"),
+                "start": None,
+                "end": None,
+                "failed": False,
             })
+            start_value = observation.get("startTime")
+            end_value = observation.get("endTime")
+            if start_value and (item["start"] is None or start_value < item["start"]):
+                item["start"] = start_value
+                item["timestamp"] = start_value
+            if end_value and (item["end"] is None or end_value > item["end"]):
+                item["end"] = end_value
+            if observation.get("parentObservationId") is None:
+                item["name"] = item["name"] or observation.get("name")
+            item["failed"] = item["failed"] or str(observation.get("level", "")).upper() == "ERROR"
 
-        project_id = os.getenv("LANGFUSE_PROJECT_ID", "").strip()
-        trace_base = f"{base_url}/project/{project_id}/traces" if project_id else None
-        for trace in traces:
-            trace["trace_url"] = f"{trace_base}/{trace['id']}" if trace_base and trace.get("id") else None
+        traces = []
+        latencies = []
+        failed_count = 0
+        ordered = sorted(
+            grouped.values(),
+            key=lambda item: item["timestamp"] or "",
+            reverse=True,
+        )
+        total_items = len(ordered)
+        start_index = (page - 1) * limit
+        selected = ordered[start_index:start_index + limit]
+        for item in selected:
+            latency = None
+            if item["start"] and item["end"]:
+                try:
+                    latency = max(
+                        0.0,
+                        (datetime.fromisoformat(item["end"].replace("Z", "+00:00")) -
+                         datetime.fromisoformat(item["start"].replace("Z", "+00:00"))).total_seconds(),
+                    )
+                except (TypeError, ValueError):
+                    latency = None
+            if latency is not None:
+                latencies.append(latency)
+            failed_count += int(item["failed"])
+            traces.append({
+                "id": item["id"],
+                "name": item["name"] or "Grievance workflow",
+                "timestamp": item["timestamp"],
+                "latency": latency,
+                "status": "failed" if item["failed"] else "recorded",
+                "trace_url": f"{base_url}/project/{project_id}/traces/{item['id']}",
+            })
 
         return {
             "available": True,
             "traces": traces,
-            "pagination": {
-                "page": page,
-                "limit": limit,
-                "total_items": payload.get("meta", {}).get("totalItems") if isinstance(payload, dict) and isinstance(payload.get("meta"), dict) else None,
-            },
+            "pagination": {"page": page, "limit": limit, "total_items": total_items},
             "metrics": {
-                "total": len(traces),
-                "successful": successful,
-                "failed": failed,
+                "total": total_items,
+                "successful": total_items - failed_count,
+                "failed": failed_count,
                 "average_latency_seconds": round(sum(latencies) / len(latencies), 3) if latencies else None,
             },
+            "window": {"from": from_time.isoformat(), "to": now.isoformat()},
         }
     except httpx.HTTPStatusError as exc:
         logger_status = exc.response.status_code
         raise HTTPException(
             status_code=502,
-            detail=f"Langfuse API returned HTTP {logger_status}. Check the project API keys and base URL.",
+            detail=f"Langfuse Observations API returned HTTP {logger_status}. Verify the project ID, secret key and regional base URL.",
         ) from exc
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(
