@@ -899,10 +899,22 @@ def validate_form_field_configuration(
     if "min_length" in normalized and "max_length" in normalized and normalized["min_length"] > normalized["max_length"]:
         raise HTTPException(status_code=422, detail="Minimum length cannot exceed maximum length.")
     if "pattern" in normalized:
-        if not isinstance(normalized["pattern"], str) or len(normalized["pattern"]) > 500:
-            raise HTTPException(status_code=422, detail="Pattern must be a string of at most 500 characters.")
+        pattern = normalized["pattern"]
+        if not isinstance(pattern, str) or len(pattern) > 200:
+            raise HTTPException(status_code=422, detail="Pattern must be a string of at most 200 characters.")
+        # Citizen-provided values are checked on every submission. Keep policy
+        # patterns in a deliberately small, linear-time subset: grouping,
+        # alternation, backreferences and lookarounds can create catastrophic
+        # backtracking in Python's standard regular-expression engine.
+        if any(token in pattern for token in ("(", ")", "|")) or re.search(r"\\[1-9]", pattern):
+            raise HTTPException(
+                status_code=422,
+                detail="Pattern uses unsupported grouping, alternation, or backreference syntax.",
+            )
+        if re.search(r"(?:\\*|\\+|\\?|\\{\\d+(?:,\\d*)?\\}){2}", pattern):
+            raise HTTPException(status_code=422, detail="Nested or repeated quantifiers are not supported.")
         try:
-            re.compile(normalized["pattern"])
+            re.compile(pattern)
         except re.error:
             raise HTTPException(status_code=422, detail="Validation pattern is not a valid regular expression.")
     if "allowed_extensions" in normalized:
