@@ -240,6 +240,8 @@ function DepartmentCoordination() {
     const [tasks, setTasks] = useState([]);
     const [escalations, setEscalations] = useState([]);
     const [departments, setDepartments] = useState([]);
+    const [workload, setWorkload] = useState(null);
+    const [scanningOverdue, setScanningOverdue] = useState(false);
     const [selected, setSelected] = useState({});
     const [confirmedDependencies, setConfirmedDependencies] = useState({});
     const [deadlines, setDeadlines] = useState({});
@@ -255,16 +257,18 @@ function DepartmentCoordination() {
         setLoading(true);
         setError("");
         try {
-            const [recommendationResponse, taskResponse, escalationResponse, departmentResponse] = await Promise.all([
+            const [recommendationResponse, taskResponse, escalationResponse, departmentResponse, workloadResponse] = await Promise.all([
                 api.get("/api/coordination/recommendations"),
                 api.get("/api/coordination/tasks"),
                 api.get("/api/coordination/escalations"),
                 api.get("/api/departments/"),
+                api.get("/api/coordination/workload/overview"),
             ]);
             setRecommendations(recommendationResponse.data || []);
             setTasks(taskResponse.data || []);
             setEscalations(escalationResponse.data || []);
             setDepartments(departmentResponse.data || []);
+            setWorkload(workloadResponse.data || null);
         } catch (err) {
             setError(getErrorMessage(err));
         } finally {
@@ -383,6 +387,26 @@ function DepartmentCoordination() {
         }
     };
 
+    const scanOverdueTasks = async () => {
+        setScanningOverdue(true);
+        setError("");
+        setMessage("");
+        try {
+            const response = await api.post("/api/coordination/escalations/scan-overdue");
+            const created = Number(response.data?.escalations_created || 0);
+            setMessage(
+                created
+                    ? `Overdue scan completed. Created ${created} new SLA escalation(s).`
+                    : "Overdue scan completed. No new SLA escalations were required.",
+            );
+            await load();
+        } catch (err) {
+            setError(getErrorMessage(err));
+        } finally {
+            setScanningOverdue(false);
+        }
+    };
+
     const resolveEscalation = async (escalation) => {
         const finalDepartmentId = Number(decisionDepartments[escalation.id]);
         const reason = (decisionReasons[escalation.id] || "").trim();
@@ -440,6 +464,65 @@ function DepartmentCoordination() {
                             <p className="mt-1 text-xs text-slate-500">Departmental work items closed</p>
                         </Card>
                     </section>
+
+                    {workload && (
+                        <section className="space-y-4">
+                            <div className="flex flex-wrap items-end justify-between gap-3">
+                                <div>
+                                    <h2 className="text-lg font-bold text-slate-900">Cross-department workload</h2>
+                                    <p className="mt-1 text-sm text-slate-500">Live workload signals from persisted departmental tasks. Due-soon means the next {workload.due_soon_window_hours || 48} hours.</p>
+                                </div>
+                                <Button variant="secondary" size="sm" icon={ShieldAlert} loading={scanningOverdue} onClick={scanOverdueTasks}>Scan overdue tasks</Button>
+                            </div>
+                            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                                {[
+                                    ["Active tasks", workload.totals?.active_tasks, "text-slate-900"],
+                                    ["Overdue", workload.totals?.overdue_tasks, "text-red-700"],
+                                    ["Due within 48 hours", workload.totals?.due_within_48_hours, "text-amber-700"],
+                                    ["Blocked", workload.totals?.blocked_tasks, "text-orange-700"],
+                                    ["Unassigned", workload.totals?.unassigned_active_tasks, "text-indigo-700"],
+                                    ["Awaiting approval", workload.totals?.awaiting_department_approval, "text-sky-700"],
+                                ].map(([label, value, tone]) => (
+                                    <Card key={label}>
+                                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                                        <p className={`mt-2 text-3xl font-extrabold tabular-nums ${tone}`}>{value ?? 0}</p>
+                                    </Card>
+                                ))}
+                            </div>
+                            <div className="grid gap-3 lg:grid-cols-2">
+                                {(workload.departments || []).map((department) => (
+                                    <article key={department.department_id} className="rounded-2xl border border-beige bg-white p-4">
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div>
+                                                <h3 className="font-semibold text-slate-900">{department.department_name}</h3>
+                                                <p className="mt-1 text-xs text-slate-500">{department.active_tasks} active · {department.total_tasks} total</p>
+                                            </div>
+                                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{department.overdue_tasks} overdue</span>
+                                        </div>
+                                        <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                                            <div className="rounded-lg bg-red-50 p-2"><strong className="block text-lg text-red-700">{department.overdue_tasks}</strong><span className="text-red-800">Overdue</span></div>
+                                            <div className="rounded-lg bg-amber-50 p-2"><strong className="block text-lg text-amber-700">{department.blocked_tasks}</strong><span className="text-amber-800">Blocked</span></div>
+                                            <div className="rounded-lg bg-indigo-50 p-2"><strong className="block text-lg text-indigo-700">{department.unassigned_active_tasks}</strong><span className="text-indigo-800">Unassigned</span></div>
+                                            <div className="rounded-lg bg-sky-50 p-2"><strong className="block text-lg text-sky-700">{department.awaiting_department_approval}</strong><span className="text-sky-800">Approval</span></div>
+                                        </div>
+                                        {department.attention_tasks?.length > 0 && (
+                                            <div className="mt-3 border-t border-beige pt-3">
+                                                <p className="mb-2 text-xs font-semibold text-slate-600">Needs attention</p>
+                                                <ul className="space-y-2">
+                                                    {department.attention_tasks.slice(0, 4).map((task) => (
+                                                        <li key={task.task_id} className="flex items-start justify-between gap-3 text-xs">
+                                                            <span className="min-w-0 text-slate-700">#{task.task_id} · {task.title}</span>
+                                                            <span className={`shrink-0 rounded-full px-2 py-0.5 font-semibold ${task.attention_reason === "overdue" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{statusLabel(task.attention_reason)}</span>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                        )}
+                                    </article>
+                                ))}
+                            </div>
+                        </section>
+                    )}
 
                     <section className="space-y-4">
                         <div>
