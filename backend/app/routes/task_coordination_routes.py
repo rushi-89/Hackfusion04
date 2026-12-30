@@ -520,6 +520,19 @@ def create_grievance_task(
         raise HTTPException(status_code=404, detail="Grievance not found.")
     if grievance.requires_human_review or not grievance.department_id:
         raise HTTPException(status_code=409, detail="This grievance must complete its initial review and department routing before departmental tasks can be created.")
+
+    # Sensitive or identity-protected grievances may enter departmental
+    # coordination only after an explicit System Admin review is recorded.
+    # Do not block them merely because the privacy flags remain enabled:
+    # those flags must continue protecting the citizen after approval.
+    if (
+        (grievance.is_sensitive or grievance.identity_hiding)
+        and (grievance.reviewed_by_user_id is None or grievance.reviewed_at is None)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Sensitive or identity-protected grievances require a recorded System Admin review before departmental tasks can be created.",
+        )
     if grievance.status in {
         "pending_review", "awaiting_department", "awaiting_citizen",
         "resolved", "rejected", "closed", "cancelled",
