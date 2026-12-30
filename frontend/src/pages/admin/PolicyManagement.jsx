@@ -11,6 +11,21 @@ function PolicyManagement() {
     const [active, setActive] = useState(null);
     const [selectedId, setSelectedId] = useState(null);
     const [categories, setCategories] = useState([]);
+    const [formFields, setFormFields] = useState([]);
+    const [fieldDraft, setFieldDraft] = useState({
+        category_code: "",
+        field_key: "",
+        label: "",
+        field_type: "text",
+        placeholder: "",
+        helper_text: "",
+        is_required: false,
+        validation_config: {},
+        options: [],
+        display_order: 0,
+        is_active: true,
+    });
+    const [editingFieldId, setEditingFieldId] = useState(null);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -39,6 +54,20 @@ function PolicyManagement() {
                     setCategories(response.data || []);
                 }
             }
+            const selectedVersion = versionResponse.data.find((item) => item.id === id) || activeResponse.data;
+            if (selectedVersion.status === "active") {
+                const response = await api.get("/api/admin/policy-versions/" + id + "/form-fields");
+                setFormFields(response.data || []);
+            } else {
+                const response = await api.get("/api/admin/policy-versions/" + id + "/form-fields");
+                setFormFields(response.data || []);
+            }
+            setEditingFieldId(null);
+            setFieldDraft({
+                category_code: "", field_key: "", label: "", field_type: "text",
+                placeholder: "", helper_text: "", is_required: false,
+                validation_config: {}, options: [], display_order: 0, is_active: true,
+            });
         } catch (err) {
             setError(err.response?.data?.detail || err.message || "Unable to load policy configuration.");
         } finally {
@@ -73,6 +102,66 @@ function PolicyManagement() {
         } catch (err) {
             setError(err.response?.data?.detail || err.message || "Category update failed.");
         } finally { setBusy(false); }
+    };
+
+    const resetFieldDraft = () => {
+        setEditingFieldId(null);
+        setFieldDraft({
+            category_code: "", field_key: "", label: "", field_type: "text",
+            placeholder: "", helper_text: "", is_required: false,
+            validation_config: {}, options: [], display_order: 0, is_active: true,
+        });
+    };
+
+    const saveFormField = async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        setError("");
+        setMessage("");
+        const payload = {
+            ...fieldDraft,
+            category_code: fieldDraft.category_code || null,
+            options: ["select", "multiselect"].includes(fieldDraft.field_type)
+                ? (Array.isArray(fieldDraft.options) ? fieldDraft.options : [])
+                : null,
+            display_order: Number(fieldDraft.display_order) || 0,
+        };
+        try {
+            if (editingFieldId) {
+                await api.patch(
+                    "/api/admin/policy-versions/" + selectedId + "/form-fields/" + editingFieldId,
+                    payload
+                );
+                setMessage("Policy form field updated.");
+            } else {
+                await api.post("/api/admin/policy-versions/" + selectedId + "/form-fields", payload);
+                setMessage("Policy form field created.");
+            }
+            await load(selectedId);
+        } catch (err) {
+            setError(typeof err.response?.data?.detail === "string"
+                ? err.response.data.detail
+                : JSON.stringify(err.response?.data?.detail || err.message || "Unable to save form field."));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const editFormField = (field) => {
+        setEditingFieldId(field.id);
+        setFieldDraft({
+            category_code: field.category_code || "",
+            field_key: field.field_key,
+            label: field.label,
+            field_type: field.field_type,
+            placeholder: field.placeholder || "",
+            helper_text: field.helper_text || "",
+            is_required: Boolean(field.is_required),
+            validation_config: field.validation_config || {},
+            options: field.options || [],
+            display_order: field.display_order ?? 0,
+            is_active: Boolean(field.is_active),
+        });
     };
 
     const activate = async () => {
@@ -120,6 +209,70 @@ function PolicyManagement() {
                 </Card>
                 <Card title={selected ? selected.version_code + " · Category rules" : "Category rules"} subtitle="Only draft versions can be edited. Sensitive and identity-protected categories cannot allow automatic resolution.">
                     {selected?.status === "draft" && <div className="mb-4 flex justify-end"><Button loading={busy} onClick={activate} icon={ShieldCheck}>Activate draft</Button></div>}
+                    {selected && (
+                        <section className="mt-6 border-t border-slate-200 pt-5">
+                            <div className="mb-3">
+                                <h3 className="text-base font-semibold text-slate-900">Citizen intake form fields</h3>
+                                <p className="mt-1 text-xs text-slate-500">Configure global fields or fields shown only for a selected grievance category. Only draft versions can be changed.</p>
+                            </div>
+                            {selected.status === "draft" && (
+                                <form onSubmit={saveFormField} className="mb-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+                                    <label className="text-xs text-slate-600">Field key
+                                        <input required pattern="[a-z][a-z0-9_]*" minLength={2} maxLength={80} value={fieldDraft.field_key} onChange={(e) => setFieldDraft({ ...fieldDraft, field_key: e.target.value })} placeholder="nearest_landmark" className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                    </label>
+                                    <label className="text-xs text-slate-600">Citizen-facing label
+                                        <input required maxLength={160} value={fieldDraft.label} onChange={(e) => setFieldDraft({ ...fieldDraft, label: e.target.value })} placeholder="Nearest landmark" className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                    </label>
+                                    <label className="text-xs text-slate-600">Field scope
+                                        <select value={fieldDraft.category_code} onChange={(e) => setFieldDraft({ ...fieldDraft, category_code: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                                            <option value="">Global — all categories</option>
+                                            {categories.map((item) => <option key={item.category_code} value={item.category_code}>{item.category_code} · {item.category}</option>)}
+                                        </select>
+                                    </label>
+                                    <label className="text-xs text-slate-600">Field type
+                                        <select value={fieldDraft.field_type} onChange={(e) => setFieldDraft({ ...fieldDraft, field_type: e.target.value, options: [] })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                                            {["text", "textarea", "number", "date", "select", "multiselect", "checkbox", "file"].map((type) => <option key={type} value={type}>{type}</option>)}
+                                        </select>
+                                    </label>
+                                    <label className="text-xs text-slate-600">Placeholder
+                                        <input maxLength={255} value={fieldDraft.placeholder} onChange={(e) => setFieldDraft({ ...fieldDraft, placeholder: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                    </label>
+                                    <label className="text-xs text-slate-600">Helper text
+                                        <input value={fieldDraft.helper_text} onChange={(e) => setFieldDraft({ ...fieldDraft, helper_text: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                    </label>
+                                    {["select", "multiselect"].includes(fieldDraft.field_type) && (
+                                        <label className="text-xs text-slate-600 sm:col-span-2">Options (one per line)
+                                            <textarea required rows={3} value={(fieldDraft.options || []).join("\n")} onChange={(e) => setFieldDraft({ ...fieldDraft, options: e.target.value.split("\n").map((value) => value.trim()).filter(Boolean) })} placeholder={"Road\nWater\nElectricity"} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                        </label>
+                                    )}
+                                    <label className="text-xs text-slate-600">Display order
+                                        <input type="number" min="0" value={fieldDraft.display_order} onChange={(e) => setFieldDraft({ ...fieldDraft, display_order: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                    </label>
+                                    <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 sm:col-span-2">
+                                        <label className="flex items-center gap-2"><input type="checkbox" checked={fieldDraft.is_required} onChange={(e) => setFieldDraft({ ...fieldDraft, is_required: e.target.checked })} />Required</label>
+                                        <label className="flex items-center gap-2"><input type="checkbox" checked={fieldDraft.is_active} onChange={(e) => setFieldDraft({ ...fieldDraft, is_active: e.target.checked })} />Active</label>
+                                    </div>
+                                    <div className="flex justify-end gap-2 sm:col-span-2">
+                                        {editingFieldId && <Button type="button" size="sm" variant="secondary" onClick={resetFieldDraft}>Cancel edit</Button>}
+                                        <Button type="submit" size="sm" loading={busy} icon={Save}>{editingFieldId ? "Update field" : "Add field"}</Button>
+                                    </div>
+                                </form>
+                            )}
+                            <div className="space-y-2">
+                                {formFields.length ? formFields.map((field) => (
+                                    <div key={field.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
+                                        <div className="min-w-0">
+                                            <p className="text-sm font-semibold text-slate-900">{field.label} <span className="font-normal text-slate-400">({field.field_key})</span></p>
+                                            <p className="mt-1 text-xs text-slate-500">
+                                                {field.category_code || "Global"} · {field.field_type} · {field.is_required ? "Required" : "Optional"} · {field.is_active ? "Active" : "Inactive"} · Order {field.display_order}
+                                            </p>
+                                        </div>
+                                        {selected.status === "draft" && <Button size="sm" variant="secondary" onClick={() => editFormField(field)}>Edit</Button>}
+                                    </div>
+                                )) : <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No form fields configured for this policy version.</p>}
+                            </div>
+                        </section>
+                    )}
                     <div className="space-y-3">
                         {categories.map((item) => <CategoryRule key={item.category_code} item={item} editable={selected?.status === "draft"} busy={busy} onSave={updateCategory} />)}
                         {!categories.length && <p className="py-6 text-center text-sm text-slate-500">No category rules available for this version.</p>}
