@@ -134,7 +134,13 @@ def score_grievance_risk(grievance, benchmark=None, now=None, sla_days=None, sla
             score += history_rate * 20.0
             if history_rate >= 0.5:
                 reasons.append(f"Comparable history breached {history_rate:.0%} of the time ({sample} completed cases).")
-        if remaining_hours <= 24:
+        if remaining_hours <= 6:
+            score = max(score, 95.0)
+            reasons.append("Critical V4 escalation: 6 hours or less remain before the recorded SLA deadline.")
+        elif remaining_hours <= 12:
+            score = max(score, 90.0)
+            reasons.append("V4 urgent escalation: 12 hours or less remain before the recorded SLA deadline.")
+        elif remaining_hours <= 24:
             score = max(score, 85.0)
             reasons.append("Less than 24 hours remain before the SLA deadline.")
         elif remaining_hours <= 72:
@@ -159,6 +165,12 @@ def score_grievance_risk(grievance, benchmark=None, now=None, sla_days=None, sla
         "sla_due_at": due.isoformat(),
         "elapsed_days": round(elapsed_days, 2),
         "remaining_hours": round(remaining_hours, 1),
+        "v4_escalation_stage": (
+            "breached" if remaining_hours < 0
+            else "within_6_hours" if remaining_hours <= 6
+            else "within_12_hours" if remaining_hours <= 12
+            else "standard"
+        ),
         "risk_level": level,
         "risk_score": int(score),
         "risk_reasons": reasons,
@@ -379,6 +391,7 @@ def predict_priority_and_escalation(grievance, risk_item, category=None):
 
     status = str(getattr(grievance, "status", "") or "").strip().lower()
     assigned_officer_id = getattr(grievance, "assigned_officer_id", None)
+    v4_stage = str(risk_item.get("v4_escalation_stage") or "standard")
     if status == "pending_review" or bool(getattr(grievance, "requires_human_review", False)):
         escalation_level = "system_admin_review"
         escalation_target = "System Admin"
@@ -387,17 +400,42 @@ def predict_priority_and_escalation(grievance, risk_item, category=None):
             "and route the grievance to the responsible department. Do not bypass review."
         )
         escalation_reasons = ["The grievance is awaiting mandatory human review."]
-    elif risk_level == "breached":
+    elif v4_stage == "breached" or risk_level == "breached":
         escalation_level = "immediate"
         escalation_target = (
             "Department Admin and assigned Officer"
             if assigned_officer_id else "Department Admin"
         )
         escalation_action = (
-            "Escalate now, confirm the responsible owner, identify the blocker, and record "
-            "a recovery plan with a revised target date."
+            "Escalate immediately to the Department Admin and assigned Officer, confirm the owner, "
+            "record the blocker, and create a recovery plan. The original SLA deadline remains unchanged."
         )
-        escalation_reasons = ["The SLA deadline has already passed."]
+        escalation_reasons = ["The recorded SLA deadline has already passed."]
+    elif v4_stage == "within_6_hours":
+        escalation_level = "critical_6h"
+        escalation_target = (
+            "Department Admin and assigned Officer"
+            if assigned_officer_id else "Department Admin"
+        )
+        escalation_action = (
+            "Critical V4 escalation: contact the Department Admin and assigned Officer immediately, "
+            "confirm active work and blockers, and record the recovery action before the original deadline."
+        )
+        escalation_reasons = ["Six hours or less remain before the original SLA deadline."]
+        predicted_priority = "critical"
+    elif v4_stage == "within_12_hours":
+        escalation_level = "urgent_12h"
+        escalation_target = (
+            "Department Admin and assigned Officer"
+            if assigned_officer_id else "Department Admin"
+        )
+        escalation_action = (
+            "Urgent V4 escalation: notify the Department Admin and assigned Officer, verify progress, "
+            "and record a time-bound action plan before the original deadline."
+        )
+        escalation_reasons = ["Twelve hours or less remain before the original SLA deadline."]
+        if PRIORITY_RANK[predicted_priority] < PRIORITY_RANK["high"]:
+            predicted_priority = "high"
     elif risk_level == "high" or predicted_priority == "critical" or urgent_policy:
         escalation_level = "same_day"
         escalation_target = (
@@ -1168,7 +1206,9 @@ def run_predictive_analysis(db, now=None):
             },
             historical_sample_size=item["historical_sample_size"],
             historical_breach_rate=item["historical_breach_rate"],
-            dedupe_key=f"sla:{item['grievance_id']}:{item['risk_level']}:{due_day}",
+            dedupe_key=(
+                f"sla:{item['grievance_id']}:{item.get('v4_escalation_stage', item['risk_level'])}:{due_day}"
+            ),
             observed_at=now,
         )
         if not _persist_alert(db, alert):
@@ -1182,7 +1222,12 @@ def run_predictive_analysis(db, now=None):
             officer_id = db.query(Grievance.assigned_officer_id).filter(Grievance.id == item["grievance_id"]).scalar()
             if officer_id:
                 recipients.add(officer_id)
-        title = "Grievance SLA breached" if item["risk_level"] == "breached" else "Grievance approaching SLA breach"
+        title = (
+            "Grievance SLA breached" if item["risk_level"] == "breached"
+            else "Critical: 6 hours left for grievance SLA" if item.get("v4_escalation_stage") == "within_6_hours"
+            else "Urgent: 12 hours left for grievance SLA" if item.get("v4_escalation_stage") == "within_12_hours"
+            else "Grievance approaching SLA breach"
+        )
         message = (
             f"Grievance #{item['grievance_id']} is {item['risk_level']} risk "
             f"(rule-based score {item['risk_score']}/100). Remaining SLA time: "
