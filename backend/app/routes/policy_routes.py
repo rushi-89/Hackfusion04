@@ -662,6 +662,27 @@ def activate_policy_version(
         PolicyFormField.is_active.is_(True),
     ).all()
     category_codes = {item.category_code for item in category_rows}
+    seen_form_scopes: dict[str, list[str | None]] = {}
+    conflicting_form_keys = set()
+    for item in form_fields:
+        prior_scopes = seen_form_scopes.setdefault(item.field_key, [])
+        if any(
+            prior_scope is None
+            or item.category_code is None
+            or prior_scope == item.category_code
+            for prior_scope in prior_scopes
+        ):
+            conflicting_form_keys.add(item.field_key)
+        prior_scopes.append(item.category_code)
+    if conflicting_form_keys:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Active policy form fields have duplicate keys in overlapping category scopes.",
+                "field_keys": sorted(conflicting_form_keys),
+            },
+        )
+
     for item in form_fields:
         if item.category_code and item.category_code not in category_codes:
             raise HTTPException(
