@@ -30,6 +30,31 @@ const FILTERS = [
     { key: "unclaimed", label: "Unclaimed" },
 ];
 
+function ReviewEvidencePhoto({ attachmentId, fileName }) {
+    const [src, setSrc] = useState("");
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        let active = true;
+        let objectUrl = "";
+        api.get("/api/workflow/attachments/" + attachmentId, { responseType: "blob" })
+            .then((response) => {
+                objectUrl = URL.createObjectURL(response.data);
+                if (active) setSrc(objectUrl);
+            })
+            .catch(() => { if (active) setFailed(true); });
+        return () => {
+            active = false;
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [attachmentId]);
+    return (
+        <div className="mt-3 rounded-lg border border-emerald-200 bg-white p-3">
+            <p className="text-xs font-bold text-emerald-800">Citizen photo response · {fileName || "Evidence photo"}</p>
+            {src ? <img src={src} alt="Photo submitted by the citizen" className="mt-2 max-h-64 w-full rounded-lg object-contain" /> : <p className="mt-2 text-xs text-slate-500">{failed ? "Photo preview is unavailable." : "Loading citizen photo…"}</p>}
+        </div>
+    );
+}
+
 function MetricCard({ label, value, detail, tone = "slate", icon: Icon }) {
     const styles = {
         red: "border-red-200 bg-red-50 text-red-700",
@@ -589,6 +614,13 @@ function HumanReviewCentre() {
                                                 <p className="text-xs font-semibold text-emerald-800">You own this review. Complete the decision or release it back to the shared queue.</p>
                                                 <Button size="sm" variant="secondary" loading={busyId === item.id} disabled={busyId !== null} onClick={() => release(item)}>Release case</Button>
                                             </div>
+                                        )}
+
+                                        {isMyCase && activeInformationRequest?.metadata?.response_attachment_id && (
+                                            <ReviewEvidencePhoto
+                                                attachmentId={activeInformationRequest.metadata.response_attachment_id}
+                                                fileName={activeInformationRequest.metadata.response_attachment_name}
+                                            />
                                         )}
 
                                         {isMyCase && item.review_stage === "awaiting_citizen" && (
