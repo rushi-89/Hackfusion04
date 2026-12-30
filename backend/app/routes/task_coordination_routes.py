@@ -456,6 +456,128 @@ def get_department_workload_overview(
     }
 
 
+@router.get("/workload/department")
+def get_own_department_workload(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return task workload only for the authenticated Department Admin's department."""
+    if current_user.role != "department_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only Department Admins can view their department workload.",
+        )
+
+    department_id = _department_for_admin(db, current_user)
+    department = _get_department(db, department_id)
+    now = _now()
+    due_soon_cutoff = now + timedelta(hours=48)
+
+    # Fail closed: exclude tasks whose recorded policy provenance no longer
+    # matches their parent grievance.
+    tasks = (
+        db.query(GrievanceTask)
+        .join(Grievance, Grievance.id == GrievanceTask.grievance_id)
+        .filter(
+            GrievanceTask.department_id == department_id,
+            Grievance.policy_version_id == GrievanceTask.policy_version_id,
+        )
+        .order_by(GrievanceTask.deadline.asc(), GrievanceTask.id.asc())
+        .all()
+    )
+
+    totals = {
+        "total_tasks": len(tasks),
+        "active_tasks": 0,
+        "overdue_tasks": 0,
+        "due_within_48_hours": 0,
+        "blocked_tasks": 0,
+        "unassigned_active_tasks": 0,
+        "awaiting_department_approval": 0,
+        "completed_tasks": 0,
+    }
+    attention_tasks = []
+    officer_counts = {}
+    for task in tasks:
+        active = task.status not in {"completed", "cancelled"}
+        if active:
+            totals["active_tasks"] += 1
+        else:
+            if task.status == "completed":
+                totals["completed_tasks"] += 1
+        if active and task.deadline < now:
+            totals["overdue_tasks"] += 1
+            reason = "overdue"
+        elif active and now <= task.deadline <= due_soon_cutoff:
+            totals["due_within_48_hours"] += 1
+            reason = "due_within_48_hours"
+        elif task.status == "blocked":
+            totals["blocked_tasks"] += 1
+            reason = "blocked"
+        elif active and task.assigned_officer_id is None:
+            totals["unassigned_active_tasks"] += 1
+            reason = "unassigned"
+        elif task.status == "awaiting_department":
+            totals["awaiting_department_approval"] += 1
+            reason = "awaiting_department_approval"
+        else:
+            reason = None
+
+        if task.status == "blocked":
+            totals["blocked_tasks"] += 1
+        if active and task.assigned_officer_id is None:
+            totals["unassigned_active_tasks"] += 1
+        if task.status == "awaiting_department":
+            totals["awaiting_department_approval"] += 1
+
+        if reason and len(attention_tasks) < 30:
+            attention_tasks.append({
+                "task_id": task.id,
+                "grievance_id": task.grievance_id,
+                "title": task.title,
+                "status": task.status,
+                "deadline": task.deadline,
+                "assigned_officer_name": (
+                    db.query(User.full_name).filter(User.id == task.assigned_officer_id).scalar()
+                    if task.assigned_officer_id else None
+                ),
+                "attention_reason": reason,
+            })
+
+        officer_key = task.assigned_officer_id
+        if officer_key not in officer_counts:
+            officer = db.query(User).filter(User.id == officer_key).first() if officer_key else None
+            officer_counts[officer_key] = {
+                "officer_id": officer_key,
+                "officer_name": officer.full_name if officer else "Unassigned",
+                "total_tasks": 0,
+                "active_tasks": 0,
+                "overdue_tasks": 0,
+                "completed_tasks": 0,
+            }
+        officer_row = officer_counts[officer_key]
+        officer_row["total_tasks"] += 1
+        if active:
+            officer_row["active_tasks"] += 1
+            if task.deadline < now:
+                officer_row["overdue_tasks"] += 1
+        elif task.status == "completed":
+            officer_row["completed_tasks"] += 1
+
+    return {
+        "generated_at": now,
+        "department_id": department.id,
+        "department_name": department.name,
+        "due_soon_window_hours": 48,
+        "totals": totals,
+        "officer_workload": sorted(
+            officer_counts.values(),
+            key=lambda item: (-item["active_tasks"], item["officer_name"]),
+        ),
+        "attention_tasks": attention_tasks,
+    }
+
+
 @router.get("/recommendations")
 def list_multi_department_recommendations(
     db: Session = Depends(get_db),
