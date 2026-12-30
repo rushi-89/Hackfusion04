@@ -795,7 +795,7 @@ class PolicyFormFieldRequest(BaseModel):
     category_code: str | None = Field(default=None, max_length=20)
     field_key: str = Field(min_length=2, max_length=80, pattern=r"^[a-z][a-z0-9_]*$")
     label: str = Field(min_length=1, max_length=160)
-    field_type: str = Field(pattern="^(text|textarea|number|date|select|multiselect|checkbox|file)$")
+    field_type: str = Field(pattern="^(text|textarea|number|date|select|multiselect|checkbox)$")
     placeholder: str | None = Field(default=None, max_length=255)
     helper_text: str | None = None
     is_required: bool = False
@@ -1004,7 +1004,7 @@ class UpdatePolicyFormFieldRequest(BaseModel):
     category_code: str | None = Field(default=None, max_length=20)
     field_key: str | None = Field(default=None, min_length=2, max_length=80, pattern=r"^[a-z][a-z0-9_]*$")
     label: str | None = Field(default=None, min_length=1, max_length=160)
-    field_type: str | None = Field(default=None, pattern="^(text|textarea|number|date|select|multiselect|checkbox|file)$")
+    field_type: str | None = Field(default=None, pattern="^(text|textarea|number|date|select|multiselect|checkbox)$")
     placeholder: str | None = Field(default=None, max_length=255)
     helper_text: str | None = None
     is_required: bool | None = None
