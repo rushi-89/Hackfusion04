@@ -512,13 +512,10 @@ def get_own_department_workload(
             totals["due_within_48_hours"] += 1
             reason = "due_within_48_hours"
         elif task.status == "blocked":
-            totals["blocked_tasks"] += 1
             reason = "blocked"
         elif active and task.assigned_officer_id is None:
-            totals["unassigned_active_tasks"] += 1
             reason = "unassigned"
         elif task.status == "awaiting_department":
-            totals["awaiting_department_approval"] += 1
             reason = "awaiting_department_approval"
         else:
             reason = None
