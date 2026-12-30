@@ -411,6 +411,7 @@ class GrievanceReviewRequest(BaseModel):
 
 class GrievanceInformationRequest(BaseModel):
     note: str = Field(min_length=10, max_length=2000)
+    require_photo: bool = False
 
 
 def _append_review_history(grievance: Grievance, actor: User, action: str, metadata: dict | None = None):
@@ -588,7 +589,7 @@ def request_grievance_information(
         grievance,
         system_admin,
         "information_requested",
-        {"request_note": note, "requested_at": now.isoformat()},
+        {"request_note": note, "requested_at": now.isoformat(), "require_photo": bool(payload.require_photo)},
     )
     grievance.review_stage = "awaiting_citizen"
     db.add(Notification(
@@ -598,7 +599,7 @@ def request_grievance_information(
         title="Additional information needed for your grievance",
         message=(
             f"System Admin needs more information for grievance #{grievance.id}: "
-            f"{note} Open the grievance details page to submit your response."
+            f"{note} " + ("A photo is also required. " if payload.require_photo else "") + "Open the grievance details page to submit your response."
         )[:1000],
     ))
     db.commit()
