@@ -418,6 +418,15 @@ def validate_form_field_configuration(
             re.compile(normalized["pattern"])
         except re.error:
             raise HTTPException(status_code=422, detail="Validation pattern is not a valid regular expression.")
+    if "allowed_extensions" in normalized:
+        extensions = normalized["allowed_extensions"]
+        if not isinstance(extensions, list) or any(
+            not isinstance(value, str)
+            or not re.fullmatch(r"[a-z0-9]{1,10}", value.strip().lower())
+            for value in extensions
+        ):
+            raise HTTPException(status_code=422, detail="Allowed extensions must be a list of simple file extensions.")
+        normalized["allowed_extensions"] = sorted({value.strip().lower() for value in extensions})
 
     normalized_options = options
     if field_type in {"select", "multiselect"}:
