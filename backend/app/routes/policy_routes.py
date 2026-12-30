@@ -379,7 +379,8 @@ def _sla_recalculation_candidates(db: Session, policy_version_id: int):
     terminal_statuses = {"resolved", "completed", "closed", "rejected", "cancelled", "withdrawn"}
     rows = db.query(Grievance).filter(
         Grievance.category_code.in_(list(sla_by_category.keys())),
-        Grievance.policy_version_id != policy_version_id,
+        (Grievance.policy_version_id.is_(None))
+        | (Grievance.policy_version_id != policy_version_id),
     ).order_by(Grievance.id).all()
     eligible = [
         row for row in rows
