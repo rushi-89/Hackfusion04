@@ -12,6 +12,8 @@ class Grievance(Base):
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=False)
     category_code = Column(String(20), nullable=True)
+    # Nullable for legacy grievances whose exact policy version is unknown.
+    policy_version_id = Column(Integer, ForeignKey("policy_versions.id", ondelete="SET NULL"), nullable=True, index=True)
     location = Column(String(255), nullable=True)
     # Optional GPS coordinates supplied by the citizen/device. Text location
     # remains supported for existing clients and records.
