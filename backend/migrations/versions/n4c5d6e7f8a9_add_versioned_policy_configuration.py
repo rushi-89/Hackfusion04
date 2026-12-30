@@ -115,6 +115,15 @@ def upgrade() -> None:
         "policy_form_fields",
         ["policy_version_id", "category_code", "is_active"],
     )
+    # PostgreSQL treats NULL values as distinct in ordinary unique constraints.
+    # Enforce one global field key per policy version separately.
+    op.create_index(
+        "uq_policy_form_fields_global_key",
+        "policy_form_fields",
+        ["policy_version_id", "field_key"],
+        unique=True,
+        postgresql_where=sa.text("category_code IS NULL"),
+    )
 
     op.add_column(
         "grievances",
@@ -188,6 +197,7 @@ def downgrade() -> None:
     )
     op.drop_column("grievances", "policy_version_id")
 
+    op.drop_index("uq_policy_form_fields_global_key", table_name="policy_form_fields")
     op.drop_index("ix_policy_form_fields_version_category", table_name="policy_form_fields")
     op.drop_table("policy_form_fields")
 
