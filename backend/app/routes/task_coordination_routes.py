@@ -1247,6 +1247,85 @@ def get_department_task_history(
     }
 
 
+@router.post("/escalations/scan-overdue")
+def scan_overdue_department_tasks(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Create one durable deadline-breach escalation per overdue task."""
+    if current_user.role != "system_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only system administrators can run the overdue-task escalation scan.",
+        )
+
+    now = _now()
+    overdue_ids = [
+        task_id
+        for (task_id,) in db.query(GrievanceTask.id).filter(
+            GrievanceTask.deadline < now,
+            GrievanceTask.status.notin_(["completed", "cancelled"]),
+        ).order_by(GrievanceTask.deadline.asc(), GrievanceTask.id.asc()).all()
+    ]
+
+    created_ids = []
+    existing_ids = []
+    for task_id in overdue_ids:
+        # Lock the task so concurrent scans serialize before checking for an
+        # existing deadline-breach record.
+        task = db.query(GrievanceTask).filter(
+            GrievanceTask.id == task_id
+        ).with_for_update().first()
+        if not task or task.status in {"completed", "cancelled"} or task.deadline >= now:
+            continue
+
+        existing = db.query(TaskEscalation.id).filter(
+            TaskEscalation.task_id == task.id,
+            TaskEscalation.escalation_type == "deadline_breach",
+        ).first()
+        if existing:
+            existing_ids.append(existing[0])
+            continue
+
+        overdue_seconds = max(0, int((now - task.deadline).total_seconds()))
+        reason = (
+            f"Departmental task #{task.id} passed its deadline and remains "
+            f"in status '{task.status}'. It is overdue by {overdue_seconds} seconds. "
+            "System Admin review is required."
+        )
+        assigned_admin_id = _notify_system_admins(
+            db,
+            task,
+            "Departmental task deadline breached",
+            reason,
+        )
+        escalation = TaskEscalation(
+            task_id=task.id,
+            escalation_type="deadline_breach",
+            reason=reason,
+            transfer_path=[],
+            status="open",
+            assigned_to_user_id=assigned_admin_id,
+        )
+        db.add(escalation)
+        db.flush()
+        created_ids.append(escalation.id)
+        _audit(db, task, current_user, "task_deadline_escalated", {
+            "escalation_id": escalation.id,
+            "deadline": task.deadline.isoformat(),
+            "overdue_seconds": overdue_seconds,
+        })
+
+    db.commit()
+    return {
+        "scanned_at": now,
+        "overdue_tasks_found": len(overdue_ids),
+        "escalations_created": len(created_ids),
+        "existing_escalations_reused": len(existing_ids),
+        "created_escalation_ids": created_ids,
+    }
+
+
 @router.get("/escalations")
 def list_task_escalations(
     status: str | None = Query(default="open"),
