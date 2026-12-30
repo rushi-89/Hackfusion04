@@ -62,6 +62,21 @@ def _get_task(db: Session, task_id: int, *, lock: bool = False) -> GrievanceTask
     task = query.first()
     if not task:
         raise HTTPException(status_code=404, detail="Department task not found.")
+
+    # A task keeps the exact policy provenance captured at creation. If the
+    # parent grievance is later changed or corrupted, stop task operations
+    # rather than silently applying a different policy context.
+    parent_policy_version_id = db.query(Grievance.policy_version_id).filter(
+        Grievance.id == task.grievance_id
+    ).scalar()
+    if parent_policy_version_id != task.policy_version_id:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Task policy provenance does not match its parent grievance. "
+                "System Admin review is required before this task can be used."
+            ),
+        )
     return task
 
 
