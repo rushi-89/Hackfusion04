@@ -468,3 +468,31 @@ def update_policy_form_field(
         raise HTTPException(status_code=409, detail="The updated field conflicts with another field.")
     db.refresh(field)
     return serialize_form_field(field)
+
+
+@router.get("/{policy_version_id}/categories")
+def list_policy_version_categories(
+    policy_version_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    version = db.query(PolicyVersion).filter(PolicyVersion.id == policy_version_id).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    rows = db.query(PolicyVersionCategory).filter(
+        PolicyVersionCategory.policy_version_id == version.id
+    ).order_by(PolicyVersionCategory.category_code).all()
+    return [{
+        "category_code": item.category_code,
+        "category": item.category,
+        "subcategory": item.subcategory,
+        "responsible_department_id": item.responsible_department_id,
+        "responsible_department": item.responsible_department,
+        "default_assignee": item.default_assignee,
+        "sla_days": item.sla_days,
+        "sensitive": item.sensitive,
+        "identity_hiding": item.identity_hiding,
+        "default_priority": item.default_priority,
+        "auto_resolution_allowed": item.auto_resolution_allowed,
+        "policy_note": item.policy_note,
+    } for item in rows]
