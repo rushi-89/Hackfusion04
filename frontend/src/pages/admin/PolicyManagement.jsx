@@ -287,6 +287,12 @@ function PolicyManagement() {
                                 <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
                                     <p className="font-semibold">Existing grievance protection</p>
                                     <p className="mt-1">{activationPreview.existing_grievances.behavior}</p>
+                                    {activationPreview.existing_grievances.sla_snapshot && <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                                        <ImpactCount label="With SLA snapshot" count={activationPreview.existing_grievances.sla_snapshot.with_sla_days_snapshot} />
+                                        <ImpactCount label="With SLA due date" count={activationPreview.existing_grievances.sla_snapshot.with_sla_due_date} />
+                                        <ImpactCount label="Without SLA snapshot" count={activationPreview.existing_grievances.sla_snapshot.without_sla_snapshot} />
+                                    </div>}
+                                    {activationPreview.existing_grievances.sla_snapshot && <p className="mt-2 text-amber-800">{activationPreview.existing_grievances.sla_snapshot.behavior}</p>}
                                     <p className="mt-2">{activationPreview.activation_effect}</p>
                                 </div>
                             </div>}
