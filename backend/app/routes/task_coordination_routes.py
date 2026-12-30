@@ -36,6 +36,7 @@ from app.schemas.task_coordination import (
     TaskEscalationDecisionRequest,
     TaskProgressRequest,
     TaskTransferRequest,
+    GrievanceTransferRequest,
 )
 from app.services.task_coordination import (
     dependency_would_create_cycle,
@@ -1304,6 +1305,113 @@ def request_department_task_rework(
     db.commit()
     db.refresh(task)
     return _task_payload(db, task)
+
+
+@router.post("/grievances/{grievance_id}/transfer")
+def transfer_entire_grievance(
+    grievance_id: int,
+    data: GrievanceTransferRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Transfer the parent grievance without changing ownership of its linked tasks."""
+    if current_user.role not in {"system_admin", "department_admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only a system admin or the current department admin can transfer a grievance.",
+        )
+
+    grievance = db.query(Grievance).filter(
+        Grievance.id == grievance_id
+    ).with_for_update().first()
+    if not grievance:
+        raise HTTPException(status_code=404, detail="Grievance not found.")
+
+    if current_user.role == "department_admin":
+        source_department_id = _department_for_admin(db, current_user)
+        if grievance.department_id != source_department_id:
+            raise HTTPException(
+                status_code=404,
+                detail="Grievance not found in your department.",
+            )
+        if grievance.is_sensitive or grievance.identity_hiding:
+            raise HTTPException(
+                status_code=403,
+                detail="Only a System Admin can transfer sensitive or identity-protected grievances.",
+            )
+    else:
+        source_department_id = grievance.department_id
+
+    if grievance.requires_human_review or grievance.status == "pending_review":
+        raise HTTPException(
+            status_code=409,
+            detail="Complete the initial human review and routing before transferring this grievance.",
+        )
+    if grievance.status in {"resolved", "rejected", "closed", "cancelled"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Resolved, rejected, closed or cancelled grievances cannot be transferred.",
+        )
+    if source_department_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail="This grievance has no current department owner. Complete its initial routing first.",
+        )
+
+    destination = _get_department(db, data.to_department_id)
+    if destination.id == source_department_id:
+        raise HTTPException(
+            status_code=422,
+            detail="The destination must be different from the grievance's current department.",
+        )
+
+    # Whole-grievance transfer changes only the parent grievance owner.
+    # Linked departmental tasks retain their own independent department owners.
+    grievance.department_id = destination.id
+    grievance.assigned_officer_id = None
+    db.add(AuditLog(
+        task_id=None,
+        grievance_id=grievance.id,
+        actor_user_id=current_user.id,
+        action="grievance_transferred",
+        details={
+            "from_department_id": source_department_id,
+            "to_department_id": destination.id,
+            "reason": data.reason.strip(),
+            "linked_task_ownership_changed": False,
+        },
+    ))
+
+    _admin_ids = db.query(DepartmentAdmin.user_id).filter(
+        DepartmentAdmin.department_id == destination.id
+    ).all()
+    for (admin_user_id,) in _admin_ids:
+        db.add(Notification(
+            user_id=admin_user_id,
+            grievance_id=grievance.id,
+            type="assignment",
+            title="Grievance transferred to your department",
+            message=(
+                f"Grievance #{grievance.id} — {grievance.title} — has been transferred "
+                f"to your department. Review the grievance and assign an officer."
+            )[:1000],
+        ))
+
+    db.commit()
+    db.refresh(grievance)
+    return {
+        "success": True,
+        "grievance_id": grievance.id,
+        "from_department_id": source_department_id,
+        "to_department_id": destination.id,
+        "to_department_name": destination.name,
+        "assigned_officer_id": None,
+        "linked_task_ownership_changed": False,
+        "message": (
+            f"Grievance #{grievance.id} transferred to {destination.name}. "
+            "Existing linked departmental tasks retain their current owners."
+        ),
+    }
 
 
 @router.post("/tasks/{task_id}/transfer")
