@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.models.department import Department
 from app.models.grievance import Grievance
 from app.models.grievance_category import GrievanceCategory
+from app.models.policy_version import PolicyVersionCategory
 from app.models.grievance_history import GrievanceHistory
 from app.models.role_profiles import DepartmentAdmin, Officer
 from app.models.sla_risk_alert import SlaRiskAlert
@@ -253,14 +254,22 @@ def _collect_live_predictions(db, benchmarks, now, department_id=None, persist_s
     if department_id is not None:
         query = query.filter(Grievance.department_id == department_id)
     grievances = query.order_by(Grievance.created_at.asc()).all()
-    categories = {x.category_code: x for x in db.query(GrievanceCategory).all()}
+    legacy_categories = {x.category_code: x for x in db.query(GrievanceCategory).all()}
+    policy_categories = {
+        (x.policy_version_id, x.category_code): x
+        for x in db.query(PolicyVersionCategory).all()
+    }
     departments = {x.id: x for x in db.query(Department).all()}
     results = []
 
     for grievance in grievances:
         if grievance.is_sensitive or grievance.identity_hiding:
             continue
-        category = categories.get(grievance.category_code)
+        category = (
+            policy_categories.get((grievance.policy_version_id, grievance.category_code))
+            if grievance.policy_version_id is not None
+            else legacy_categories.get(grievance.category_code)
+        )
         days = grievance.sla_days_snapshot or (category.sla_days if category else None)
         if not days or not grievance.created_at:
             continue
