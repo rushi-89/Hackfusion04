@@ -823,8 +823,12 @@ def validate_form_field_configuration(
         "select": set(),
         "multiselect": set(),
         "checkbox": set(),
-        "file": {"max_size_mb", "allowed_extensions"},
     }
+    if field_type == "file":
+        raise HTTPException(
+            status_code=422,
+            detail="File fields are not supported in policy forms yet. Use the grievance evidence upload workflow instead.",
+        )
     if field_type not in allowed_by_type:
         raise HTTPException(status_code=422, detail="Unsupported policy form field type.")
     allowed = allowed_by_type[field_type]
