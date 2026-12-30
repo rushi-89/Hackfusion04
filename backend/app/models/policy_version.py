@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.sql import func
 
@@ -20,6 +21,7 @@ from app.database import Base
 class PolicyVersion(Base):
     __tablename__ = "policy_versions"
     __table_args__ = (
+        UniqueConstraint("version_code", name="uq_policy_versions_version_code"),
         CheckConstraint(
             "status IN ('draft', 'active', 'archived')",
             name="ck_policy_versions_status",
@@ -28,7 +30,7 @@ class PolicyVersion(Base):
             "uq_policy_versions_single_active",
             "status",
             unique=True,
-            postgresql_where=(Column("status", String(20)) == "active"),
+            postgresql_where=text("status = 'active'"),
         ),
     )
 
@@ -42,20 +44,6 @@ class PolicyVersion(Base):
     activated_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     activated_at = Column(DateTime(timezone=True), nullable=True)
-
-    __table_args__ = (
-        UniqueConstraint("version_code", name="uq_policy_versions_version_code"),
-        CheckConstraint(
-            "status IN ('draft', 'active', 'archived')",
-            name="ck_policy_versions_status",
-        ),
-        Index(
-            "uq_policy_versions_single_active",
-            "status",
-            unique=True,
-            postgresql_where=__import__("sqlalchemy").text("status = 'active'"),
-        ),
-    )
 
 
 class PolicyVersionCategory(Base):
@@ -76,7 +64,8 @@ class PolicyVersionCategory(Base):
         Integer, ForeignKey("policy_versions.id", ondelete="CASCADE"), nullable=False
     )
     category_code = Column(
-        String(20), ForeignKey("grievance_categories.category_code", ondelete="RESTRICT"),
+        String(20),
+        ForeignKey("grievance_categories.category_code", ondelete="RESTRICT"),
         nullable=False,
     )
     category = Column(String(150), nullable=False)
