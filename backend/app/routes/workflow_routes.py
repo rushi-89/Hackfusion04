@@ -108,8 +108,16 @@ def _notify_department_admins(
         _notify(db, user_id, grievance_id, notification_type, title, message)
 
 
-def _get_grievance(db: Session, grievance_id: int) -> Grievance:
-    grievance = db.query(Grievance).filter(Grievance.id == grievance_id).first()
+def _get_grievance(
+    db: Session,
+    grievance_id: int,
+    *,
+    lock: bool = False,
+) -> Grievance:
+    query = db.query(Grievance).filter(Grievance.id == grievance_id)
+    if lock:
+        query = query.with_for_update()
+    grievance = query.first()
     if not grievance:
         raise HTTPException(status_code=404, detail="Grievance not found.")
     return grievance
@@ -861,7 +869,7 @@ def complete_resolution(
     current_user: User = Depends(get_current_user),
     background_tasks: BackgroundTasks = None,
 ):
-    grievance = _get_grievance(db, grievance_id)
+    grievance = _get_grievance(db, grievance_id, lock=True)
     resolution = _get_resolution(db, grievance_id)
     _require_assigned_officer(current_user, grievance, resolution)
     previous_grievance_status = grievance.status
@@ -902,7 +910,7 @@ def approve_resolution(
     if current_user.role != "department_admin":
         raise HTTPException(status_code=403, detail="Only the department admin can approve completion evidence.")
     department_id = _department_id_for_admin(db, current_user)
-    grievance = _get_grievance(db, grievance_id)
+    grievance = _get_grievance(db, grievance_id, lock=True)
     if grievance.department_id != department_id:
         raise HTTPException(status_code=404, detail="Grievance not found in your department.")
     resolution = _get_resolution(db, grievance_id)
@@ -959,7 +967,7 @@ def confirm_resolution(
 ):
     if current_user.role != "citizen":
         raise HTTPException(status_code=403, detail="Only a citizen linked to this grievance can confirm it.")
-    grievance = _get_grievance(db, grievance_id)
+    grievance = _get_grievance(db, grievance_id, lock=True)
     is_original_citizen = grievance.citizen_id == current_user.id
     is_supporter = db.query(GrievanceSupporter.id).filter(
         GrievanceSupporter.grievance_id == grievance.id,
