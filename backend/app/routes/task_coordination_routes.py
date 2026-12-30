@@ -5,10 +5,12 @@ its independent departmental work items without creating extra Resolution rows.
 """
 
 from datetime import datetime, timedelta, timezone
+import logging
 import hmac
 import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -42,6 +44,7 @@ from app.services.task_coordination import (
 
 
 router = APIRouter(prefix="/api/coordination", tags=["Department task coordination"])
+logger = logging.getLogger(__name__)
 
 
 def _now() -> datetime:
@@ -1596,24 +1599,41 @@ def list_task_escalations(
         raise HTTPException(status_code=403, detail="Only system admins and department admins can view task escalations.")
     if status is not None and status not in {"open", "acknowledged", "resolved", "dismissed"}:
         raise HTTPException(status_code=422, detail="Invalid escalation status.")
-    query = db.query(TaskEscalation)
-    if current_user.role == "department_admin":
-        from sqlalchemy import or_
-
-        department_id = _department_for_admin(db, current_user)
-        query = query.join(
-            GrievanceTask, GrievanceTask.id == TaskEscalation.task_id
-        ).outerjoin(
-            TaskTransferHistory, TaskTransferHistory.task_id == TaskEscalation.task_id
-        ).filter(or_(
-            GrievanceTask.department_id == department_id,
-            TaskTransferHistory.from_department_id == department_id,
-            TaskTransferHistory.to_department_id == department_id,
-        )).distinct()
-    if status:
-        query = query.filter(TaskEscalation.status == status)
-    rows = query.order_by(TaskEscalation.detected_at.desc()).limit(200).all()
-    return [_escalation_payload(db, row) for row in rows]
+    try:
+        query = db.query(TaskEscalation)
+        if current_user.role == "department_admin":
+            department_id = _department_for_admin(db, current_user)
+            tasks_owned_by_department = db.query(GrievanceTask.id).filter(
+                GrievanceTask.department_id == department_id
+            )
+            tasks_transferred_through_department = db.query(
+                TaskTransferHistory.task_id
+            ).filter(or_(
+                TaskTransferHistory.from_department_id == department_id,
+                TaskTransferHistory.to_department_id == department_id,
+            ))
+            # Subqueries avoid a multi-table join with DISTINCT and keep the
+            # department-scoped PostgreSQL query deterministic.
+            query = query.filter(or_(
+                TaskEscalation.task_id.in_(tasks_owned_by_department),
+                TaskEscalation.task_id.in_(tasks_transferred_through_department),
+            ))
+        if status:
+            query = query.filter(TaskEscalation.status == status)
+        rows = query.order_by(TaskEscalation.detected_at.desc()).limit(200).all()
+        return [_escalation_payload(db, row) for row in rows]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Unable to load task escalations for user_id=%s role=%s",
+            current_user.id,
+            current_user.role,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to load task escalations.",
+        ) from exc
 
 
 @router.post("/escalations/{escalation_id}/decision")
