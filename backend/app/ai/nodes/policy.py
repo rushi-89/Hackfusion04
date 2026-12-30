@@ -1,6 +1,7 @@
 from app.ai.state import GrievanceState
 from app.database import SessionLocal
 from app.models.policy_version import PolicyVersion, PolicyVersionCategory
+from app.security.untrusted_input import apply_security_policy
 
 
 # These terms identify complaints that need additional human scrutiny.
@@ -225,5 +226,9 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
 
     finally:
         db.close()
+
+    # Security holds are applied after policy evaluation so no policy branch,
+    # including an exception path, can clear a current-input security decision.
+    apply_security_policy(state)
 
     return state
