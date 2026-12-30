@@ -486,8 +486,8 @@ def recalculate_existing_grievance_slas(
     ).with_for_update().first()
     if not target:
         raise HTTPException(status_code=404, detail="Policy version not found.")
-    if target.status not in {"active", "draft"}:
-        raise HTTPException(status_code=409, detail="Only an active or draft policy can be used for SLA recalculation.")
+    if target.status != "active":
+        raise HTTPException(status_code=409, detail="Only the currently active policy can be applied to existing grievance SLAs. Activate a draft first, then generate a fresh preview.")
 
     try:
         eligible, sla_by_category, counts = _sla_recalculation_candidates(db, target.id)
