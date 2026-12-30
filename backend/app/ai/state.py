@@ -37,6 +37,7 @@ class GrievanceState(TypedDict, total=False):
     policy_flags: list[str]
     requires_human_review: bool
     human_review_reason: str
+    security_assessment: dict[str, Any]
 
     # Prediction Agent
     sla_days: int
