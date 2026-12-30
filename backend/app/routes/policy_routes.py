@@ -360,6 +360,218 @@ def preview_policy_activation(
     }
 
 
+
+class SLARecalculationRequest(BaseModel):
+    preview_fingerprint: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    confirm: bool
+
+
+def _sla_recalculation_candidates(db: Session, policy_version_id: int):
+    from app.models.grievance import Grievance
+
+    policy_categories = db.query(PolicyVersionCategory).filter(
+        PolicyVersionCategory.policy_version_id == policy_version_id
+    ).all()
+    sla_by_category = {row.category_code: int(row.sla_days) for row in policy_categories}
+    if not sla_by_category:
+        raise HTTPException(status_code=422, detail="The selected policy has no category SLA rules.")
+
+    terminal_statuses = {"resolved", "completed", "closed", "rejected", "cancelled", "withdrawn"}
+    rows = db.query(Grievance).filter(
+        Grievance.category_code.in_(list(sla_by_category.keys())),
+        Grievance.policy_version_id != policy_version_id,
+    ).order_by(Grievance.id).all()
+    eligible = [
+        row for row in rows
+        if (row.status or "").strip().lower() not in terminal_statuses
+        and row.created_at is not None
+    ]
+    excluded_terminal = sum(
+        1 for row in rows if (row.status or "").strip().lower() in terminal_statuses
+    )
+    excluded_missing_created_at = sum(1 for row in rows if row.created_at is None)
+    return eligible, sla_by_category, {
+        "matched_grievances": len(rows),
+        "eligible_open_grievances": len(eligible),
+        "excluded_terminal_grievances": excluded_terminal,
+        "excluded_missing_created_at": excluded_missing_created_at,
+    }
+
+
+def _build_sla_recalculation_fingerprint(policy_version_id: int, eligible, sla_by_category) -> str:
+    snapshot = {
+        "target_policy_version_id": policy_version_id,
+        "sla_by_category": sla_by_category,
+        "grievances": [
+            {
+                "id": row.id,
+                "category_code": row.category_code,
+                "status": row.status,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "old_sla_days": row.sla_days_snapshot,
+                "old_sla_due_at": row.sla_due_at.isoformat() if row.sla_due_at else None,
+                "policy_version_id": row.policy_version_id,
+            }
+            for row in eligible
+        ],
+    }
+    canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@router.get("/{policy_version_id}/sla-recalculation-preview")
+def preview_sla_recalculation(
+    policy_version_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    """Preview applying this policy's category SLAs to eligible existing grievances."""
+    target = db.query(PolicyVersion).filter(PolicyVersion.id == policy_version_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    if target.status not in {"active", "draft"}:
+        raise HTTPException(status_code=409, detail="Only an active or draft policy can be used for SLA recalculation.")
+
+    eligible, sla_by_category, counts = _sla_recalculation_candidates(db, target.id)
+    changes = []
+    for row in eligible:
+        new_days = sla_by_category.get(row.category_code)
+        if new_days is None:
+            continue
+        new_due_at = row.created_at + __import__("datetime").timedelta(days=new_days)
+        if row.sla_days_snapshot != new_days or row.sla_due_at != new_due_at:
+            changes.append({
+                "grievance_id": row.id,
+                "category_code": row.category_code,
+                "status": row.status,
+                "old_sla_days": row.sla_days_snapshot,
+                "new_sla_days": new_days,
+                "old_due_at": row.sla_due_at.isoformat() if row.sla_due_at else None,
+                "new_due_at": new_due_at.isoformat(),
+                "old_policy_version_id": row.policy_version_id,
+                "new_policy_version_id": target.id,
+            })
+    return {
+        "policy": {"id": target.id, "version_code": target.version_code, "name": target.name},
+        "counts": {
+            **counts,
+            "actual_changes": len(changes),
+            "unchanged_grievances": counts["eligible_open_grievances"] - len(changes),
+        },
+        "changes": changes,
+        "preview_fingerprint": _build_sla_recalculation_fingerprint(target.id, eligible, sla_by_category),
+        "safety": {
+            "terminal_cases_excluded": True,
+            "requires_explicit_confirmation": True,
+            "audit_before_after": True,
+            "task_deadlines_changed": False,
+            "note": "This operation updates only parent grievance SLA snapshots and due dates. Department task deadlines are not changed.",
+        },
+    }
+
+
+@router.post("/{policy_version_id}/sla-recalculate")
+def recalculate_existing_grievance_slas(
+    policy_version_id: int,
+    payload: SLARecalculationRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    """Explicitly recalculate eligible open grievance SLA snapshots under a policy."""
+    if payload.confirm is not True:
+        raise HTTPException(status_code=422, detail="Explicit confirmation is required to recalculate existing grievance SLAs.")
+    target = db.query(PolicyVersion).filter(
+        PolicyVersion.id == policy_version_id
+    ).with_for_update().first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    if target.status not in {"active", "draft"}:
+        raise HTTPException(status_code=409, detail="Only an active or draft policy can be used for SLA recalculation.")
+
+    try:
+        eligible, sla_by_category, counts = _sla_recalculation_candidates(db, target.id)
+        eligible_ids = [row.id for row in eligible]
+        if eligible_ids:
+            from app.models.grievance import Grievance
+            eligible = db.query(Grievance).filter(
+                Grievance.id.in_(eligible_ids)
+            ).with_for_update().order_by(Grievance.id).all()
+            # Recompute after acquiring row locks to prevent applying a stale preview.
+            eligible = [
+                row for row in eligible
+                if (row.status or "").strip().lower() not in
+                {"resolved", "completed", "closed", "rejected", "cancelled", "withdrawn"}
+                and row.created_at is not None
+                and row.category_code in sla_by_category
+                and row.policy_version_id != target.id
+            ]
+        current_fingerprint = _build_sla_recalculation_fingerprint(target.id, eligible, sla_by_category)
+        if current_fingerprint != payload.preview_fingerprint:
+            raise HTTPException(
+                status_code=409,
+                detail="Eligible grievances or SLA rules changed after preview. Generate and review a fresh preview.",
+            )
+
+        changed = 0
+        audit_rows = []
+        for grievance in eligible:
+            new_days = sla_by_category[grievance.category_code]
+            new_due_at = grievance.created_at + __import__("datetime").timedelta(days=new_days)
+            if grievance.sla_days_snapshot == new_days and grievance.sla_due_at == new_due_at:
+                continue
+            audit_rows.append(AuditLog(
+                grievance_id=grievance.id,
+                actor_user_id=admin.id,
+                action="GRIEVANCE_SLA_RECALCULATED",
+                details={
+                    "policy_version_id": target.id,
+                    "policy_version_code": target.version_code,
+                    "old_policy_version_id": grievance.policy_version_id,
+                    "new_policy_version_id": target.id,
+                    "old_sla_days": grievance.sla_days_snapshot,
+                    "new_sla_days": new_days,
+                    "old_sla_due_at": grievance.sla_due_at.isoformat() if grievance.sla_due_at else None,
+                    "new_sla_due_at": new_due_at.isoformat(),
+                    "reason": "Explicit System Admin SLA recalculation",
+                },
+            ))
+            grievance.sla_days_snapshot = new_days
+            grievance.sla_due_at = new_due_at
+            grievance.policy_version_id = target.id
+            changed += 1
+
+        if audit_rows:
+            db.add_all(audit_rows)
+        db.add(AuditLog(
+            actor_user_id=admin.id,
+            action="POLICY_SLA_RECALCULATION_COMPLETED",
+            details={
+                "policy_version_id": target.id,
+                "policy_version_code": target.version_code,
+                "eligible_grievances": len(eligible),
+                "updated_grievances": changed,
+                "unchanged_grievances": len(eligible) - changed,
+                "excluded_terminal_grievances": counts["excluded_terminal_grievances"],
+                "task_deadlines_changed": False,
+            },
+        ))
+        db.commit()
+        return {
+            "success": True,
+            "policy_version_id": target.id,
+            "eligible_grievances": len(eligible),
+            "updated_grievances": changed,
+            "unchanged_grievances": len(eligible) - changed,
+            "message": "Existing grievance SLA snapshots were recalculated and audit records were written.",
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
 @router.post("/{policy_version_id}/activate")
 def activate_policy_version(
     policy_version_id: int,
