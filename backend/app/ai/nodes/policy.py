@@ -210,7 +210,7 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
             "sensitive": bool(state.get("is_sensitive")),
             "identity_hiding": bool(state.get("identity_hiding")),
             "auto_resolution_allowed": bool(state.get("auto_resolution_allowed")),
-            "policy_version": state["policy_version"],
+            "policy_version": state.get("policy_version"),
             "historical_evidence_count": len(state.get("similar_grievances", [])),
             "historical_evidence_summary": state.get("historical_evidence_summary", ""),
             "historical_evidence_authority": "supporting_evidence_only",
