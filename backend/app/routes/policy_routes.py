@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -339,6 +340,75 @@ class PolicyFormFieldRequest(BaseModel):
     is_active: bool = True
 
 
+def validate_form_field_configuration(
+    field_type: str,
+    validation_config: dict | None,
+    options: list | None,
+) -> tuple[dict | None, list | None]:
+    """Validate the supported, type-specific citizen form constraints."""
+    config = validation_config or {}
+    if not isinstance(config, dict):
+        raise HTTPException(status_code=422, detail="Validation rules must be a JSON object.")
+
+    allowed_by_type = {
+        "text": {"min_length", "max_length", "pattern"},
+        "textarea": {"min_length", "max_length"},
+        "number": {"min", "max"},
+        "date": set(),
+        "select": set(),
+        "multiselect": set(),
+        "checkbox": set(),
+        "file": {"max_size_mb", "allowed_extensions"},
+    }
+    allowed = allowed_by_type[field_type]
+    unknown = sorted(set(config) - allowed)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "Unsupported validation rule for this field type.", "keys": unknown},
+        )
+
+    normalized = dict(config)
+    for key in ("min_length", "max_length", "max_size_mb"):
+        if key in normalized:
+            value = normalized[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise HTTPException(status_code=422, detail=f"{key} must be a non-negative integer.")
+    if "min" in normalized or "max" in normalized:
+        for key in ("min", "max"):
+            if key in normalized and (
+                isinstance(normalized[key], bool)
+                or not isinstance(normalized[key], (int, float))
+            ):
+                raise HTTPException(status_code=422, detail=f"{key} must be a number.")
+        if "min" in normalized and "max" in normalized and normalized["min"] > normalized["max"]:
+            raise HTTPException(status_code=422, detail="Minimum value cannot exceed maximum value.")
+    if "min_length" in normalized and "max_length" in normalized and normalized["min_length"] > normalized["max_length"]:
+        raise HTTPException(status_code=422, detail="Minimum length cannot exceed maximum length.")
+    if "pattern" in normalized:
+        if not isinstance(normalized["pattern"], str) or len(normalized["pattern"]) > 500:
+            raise HTTPException(status_code=422, detail="Pattern must be a string of at most 500 characters.")
+        try:
+            re.compile(normalized["pattern"])
+        except re.error:
+            raise HTTPException(status_code=422, detail="Validation pattern is not a valid regular expression.")
+
+    normalized_options = options
+    if field_type in {"select", "multiselect"}:
+        if not isinstance(options, list) or not options:
+            raise HTTPException(status_code=422, detail="Select fields must define at least one option.")
+        if any(not isinstance(item, str) or not item.strip() or len(item) > 160 for item in options):
+            raise HTTPException(status_code=422, detail="Each option must be a non-empty string of at most 160 characters.")
+        cleaned = [item.strip() for item in options]
+        if len({item.casefold() for item in cleaned}) != len(cleaned):
+            raise HTTPException(status_code=422, detail="Select options must be unique.")
+        normalized_options = cleaned
+    else:
+        normalized_options = None
+
+    return (normalized or None), normalized_options
+
+
 def serialize_form_field(item: PolicyFormField) -> dict:
     return {
         "id": item.id,
@@ -420,8 +490,9 @@ def create_policy_form_field(
         raise HTTPException(status_code=404, detail="Policy version not found.")
     if version.status != "draft":
         raise HTTPException(status_code=409, detail="Only draft policy versions can be edited.")
-    if payload.field_type in {"select", "multiselect"} and not payload.options:
-        raise HTTPException(status_code=422, detail="Select fields must define at least one option.")
+    validation_config, options = validate_form_field_configuration(
+        payload.field_type, payload.validation_config, payload.options
+    )
     if payload.category_code:
         category = db.query(PolicyVersionCategory.id).filter(
             PolicyVersionCategory.policy_version_id == version.id,
@@ -431,7 +502,8 @@ def create_policy_form_field(
             raise HTTPException(status_code=422, detail="Category does not belong to this policy version.")
     field = PolicyFormField(
         policy_version_id=version.id,
-        **{**payload.model_dump(), "category_code": payload.category_code.strip().upper() if payload.category_code else None},
+        **{**payload.model_dump(), "category_code": payload.category_code.strip().upper() if payload.category_code else None,
+           "validation_config": validation_config, "options": options},
     )
     db.add(field)
     db.add(AuditLog(
@@ -492,8 +564,12 @@ def update_policy_form_field(
         values["category_code"] = values["category_code"].strip().upper() if values["category_code"] else None
     next_type = values.get("field_type", field.field_type)
     next_options = values.get("options", field.options)
-    if next_type in {"select", "multiselect"} and not next_options:
-        raise HTTPException(status_code=422, detail="Select fields must define at least one option.")
+    next_validation = values.get("validation_config", field.validation_config)
+    next_validation, next_options = validate_form_field_configuration(
+        next_type, next_validation, next_options
+    )
+    values["validation_config"] = next_validation
+    values["options"] = next_options
 
     next_category_code = values.get("category_code", field.category_code)
     if next_category_code and not db.query(PolicyVersionCategory.id).filter(
