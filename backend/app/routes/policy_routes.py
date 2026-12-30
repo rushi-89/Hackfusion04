@@ -426,11 +426,25 @@ def create_policy_form_field(
     return serialize_form_field(field)
 
 
+class UpdatePolicyFormFieldRequest(BaseModel):
+    category_code: str | None = Field(default=None, max_length=20)
+    field_key: str | None = Field(default=None, min_length=2, max_length=80, pattern=r"^[a-z][a-z0-9_]*$")
+    label: str | None = Field(default=None, min_length=1, max_length=160)
+    field_type: str | None = Field(default=None, pattern="^(text|textarea|number|date|select|multiselect|checkbox|file)$")
+    placeholder: str | None = Field(default=None, max_length=255)
+    helper_text: str | None = None
+    is_required: bool | None = None
+    validation_config: dict | None = None
+    options: list | None = None
+    display_order: int | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
 @router.patch("/{policy_version_id}/form-fields/{field_id}")
 def update_policy_form_field(
     policy_version_id: int,
     field_id: int,
-    payload: PolicyFormFieldRequest,
+    payload: UpdatePolicyFormFieldRequest,
     db: Session = Depends(get_db),
     admin: User = Depends(require_policy_admin),
 ):
@@ -445,21 +459,31 @@ def update_policy_form_field(
     ).with_for_update().first()
     if not field:
         raise HTTPException(status_code=404, detail="Form field not found.")
-    values = payload.model_dump()
-    values["category_code"] = values["category_code"].strip().upper() if values["category_code"] else None
-    if values["field_type"] in {"select", "multiselect"} and not values["options"]:
+
+    values = payload.model_dump(exclude_unset=True)
+    if not values:
+        raise HTTPException(status_code=422, detail="Provide at least one field to update.")
+
+    if "category_code" in values:
+        values["category_code"] = values["category_code"].strip().upper() if values["category_code"] else None
+    next_type = values.get("field_type", field.field_type)
+    next_options = values.get("options", field.options)
+    if next_type in {"select", "multiselect"} and not next_options:
         raise HTTPException(status_code=422, detail="Select fields must define at least one option.")
-    if values["category_code"] and not db.query(PolicyVersionCategory.id).filter(
+
+    next_category_code = values.get("category_code", field.category_code)
+    if next_category_code and not db.query(PolicyVersionCategory.id).filter(
         PolicyVersionCategory.policy_version_id == version.id,
-        PolicyVersionCategory.category_code == values["category_code"],
+        PolicyVersionCategory.category_code == next_category_code,
     ).first():
         raise HTTPException(status_code=422, detail="Category does not belong to this policy version.")
+
     for key, value in values.items():
         setattr(field, key, value)
     db.add(AuditLog(
         actor_user_id=admin.id,
         action="POLICY_FORM_FIELD_UPDATED",
-        details={"policy_version_id": version.id, "field_id": field.id, "field_key": field.field_key},
+        details={"policy_version_id": version.id, "field_id": field.id, "changed_fields": sorted(values.keys())},
     ))
     try:
         db.commit()
