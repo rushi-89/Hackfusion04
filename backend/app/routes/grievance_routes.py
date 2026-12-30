@@ -32,6 +32,7 @@ from app.services.automation_outbox import dispatch_automation_event
 from app.services.grievance_email_events import queue_grievance_submission_email_event
 from app.schemas.grievance import GrievanceCreate, GrievanceResponse
 from app.services.observability import current_trace_context, observe_step, safe_update, trace_grievance_submission
+from app.security.untrusted_input import apply_security_policy, assess_citizen_complaint
 
 
 logger = logging.getLogger(__name__)
@@ -308,6 +309,10 @@ def create_grievance(
         "errors": [],
         "audit_actions": [],
     }
+    # Treat complaint text as untrusted evidence before any AI processing.
+    state["security_assessment"] = assess_citizen_complaint(
+        state["title"], state["description"]
+    )
 
     # This check is mandatory even when the citizen manually chooses a category.
     # Out-of-scope and unclear reports must not be stored or sent for admin review.
@@ -373,6 +378,9 @@ def create_grievance(
     # Policy remains authoritative; historical precedents are context only.
     if grievance_data.category_code or state.get("errors"):
         state = _run_policy_agent(state)
+
+    # Re-apply after AI and policy steps so model output cannot clear a security hold.
+    apply_security_policy(state)
 
     category = None
     category_code = state.get("category_code")
@@ -523,6 +531,7 @@ def create_grievance(
         "category_match_status": state.get("category_match_status", "error"),
         "category_match_details": state.get("category_match_details", {}),
         "policy_flags": state.get("policy_flags", []),
+        "security_assessment": state.get("security_assessment", {}),
         "human_review_reason": state.get("human_review_reason", ""),
         "is_multi_department": state.get("is_multi_department"),
         "multi_department_detection_status": state.get("multi_department_detection_status", "unavailable"),
