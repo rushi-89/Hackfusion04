@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.ai.nodes.policy import policy_agent
+from app.models.policy_version import PolicyVersion, PolicyVersionCategory
 from app.routes.workflow_routes import _matches_image_signature
 
 
@@ -20,10 +21,15 @@ class FakeQuery:
 class FakeSession:
     def __init__(self, category):
         self.category = category
+        self.active_policy = SimpleNamespace(id=1, version_code="POLICY-V1", status="active")
         self.closed = False
 
-    def query(self, _model):
-        return FakeQuery(self.category)
+    def query(self, model):
+        if model is PolicyVersion:
+            return FakeQuery(self.active_policy)
+        if model is PolicyVersionCategory:
+            return FakeQuery(self.category)
+        return FakeQuery(None)
 
     def close(self):
         self.closed = True
