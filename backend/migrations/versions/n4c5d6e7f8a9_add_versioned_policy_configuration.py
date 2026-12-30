@@ -120,7 +120,10 @@ def upgrade() -> None:
         "grievances",
         sa.Column("policy_version_id", sa.Integer(), nullable=True),
     )
-    op.add_column(\n        "grievances",\n        sa.Column("custom_form_data", sa.JSON(), nullable=False, server_default=sa.text("'{}'::json")),\n    )
+    op.add_column(
+        "grievances",
+        sa.Column("custom_form_data", sa.JSON(), nullable=False, server_default=sa.text("'{}'::json")),
+    )
     op.create_foreign_key(
         "fk_grievances_policy_version_id",
         "grievances",
