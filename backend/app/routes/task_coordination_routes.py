@@ -51,6 +51,13 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _as_utc(value: datetime) -> datetime:
+    """Normalize database datetimes (SQLite may return naive values) to UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _department_for_admin(db: Session, user: User) -> int:
     profile = db.query(DepartmentAdmin).filter(
         DepartmentAdmin.user_id == user.id
@@ -271,9 +278,9 @@ def _task_payload(db: Session, task: GrievanceTask) -> dict:
             })
     is_overdue = (
         task.status not in {"completed", "cancelled"}
-        and task.deadline < _now()
+        and _as_utc(task.deadline) < _now()
     )
-    overdue_seconds = max(0, int((_now() - task.deadline).total_seconds())) if is_overdue else 0
+    overdue_seconds = max(0, int((_now() - _as_utc(task.deadline)).total_seconds())) if is_overdue else 0
     return {
         "id": task.id,
         "grievance_id": task.grievance_id,
@@ -388,9 +395,9 @@ def get_department_workload_overview(
         for task in department_tasks:
             status_counts[task.status] = status_counts.get(task.status, 0) + 1
             active = task.status not in {"completed", "cancelled"}
-            if active and task.deadline < now:
+            if active and _as_utc(task.deadline) < now:
                 overdue.append(task)
-            elif active and now <= task.deadline <= due_soon_cutoff:
+            elif active and now <= _as_utc(task.deadline) <= due_soon_cutoff:
                 due_soon.append(task)
             if task.status == "blocked":
                 blocked.append(task)
@@ -559,7 +566,7 @@ def get_own_department_workload(
         officer_row["total_tasks"] += 1
         if active:
             officer_row["active_tasks"] += 1
-            if task.deadline < now:
+            if _as_utc(task.deadline) < now:
                 officer_row["overdue_tasks"] += 1
         elif task.status == "completed":
             officer_row["completed_tasks"] += 1
@@ -645,7 +652,7 @@ def get_officer_workload_recommendations(
         row["active_tasks"] += 1
         if task.deadline < now:
             row["overdue_tasks"] += 1
-        elif now <= task.deadline <= due_soon_cutoff:
+        elif now <= _as_utc(task.deadline) <= due_soon_cutoff:
             row["due_within_48_hours"] += 1
         if task.status == "in_progress":
             row["in_progress_tasks"] += 1
@@ -927,7 +934,7 @@ def create_grievance_task(
         "resolved", "rejected", "closed", "cancelled",
     }:
         raise HTTPException(status_code=409, detail="Departmental tasks cannot be added at this grievance stage.")
-    if data.deadline <= _now():
+    if _as_utc(data.deadline) <= _now():
         raise HTTPException(status_code=422, detail="Task deadline must be in the future.")
 
     department = _get_department(db, data.department_id)
