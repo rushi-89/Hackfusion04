@@ -348,6 +348,10 @@ function GuidedGrievanceWizard({
     const [locationLoading, setLocationLoading] = useState({ states: false, districts: false, cities: false, talukas: false });
     const [locationLoadError, setLocationLoadError] = useState("");
     const [selectedCategoryCode, setSelectedCategoryCode] = useState("");
+    const [policyFields, setPolicyFields] = useState([]);
+    const [policyFieldValues, setPolicyFieldValues] = useState({});
+    const [policyFieldsLoading, setPolicyFieldsLoading] = useState(false);
+    const [policyFieldsError, setPolicyFieldsError] = useState("");
     const [urgency, setUrgency] = useState("medium");
     const [aiDraft, setAiDraft] = useState(null);
     const [gateNotice, setGateNotice] = useState(null);
@@ -373,6 +377,26 @@ function GuidedGrievanceWizard({
     const c = COPY[languageKey] || COPY.mr;
     const selectedCategory = categories.find((item) => item.category_code === selectedCategoryCode);
     const suggestedCategory = categories.find((item) => item.category_code === (aiDraft?.category_code || ""));
+
+    useEffect(() => {
+        let cancelled = false;
+        setPolicyFields([]);
+        setPolicyFieldValues({});
+        setPolicyFieldsError("");
+        if (!selectedCategoryCode) return () => { cancelled = true; };
+        setPolicyFieldsLoading(true);
+        api.get("/api/admin/policy-versions/active-form-fields", {
+            params: { category_code: selectedCategoryCode }
+        }).then((response) => {
+            if (!cancelled) setPolicyFields(Array.isArray(response.data.fields) ? response.data.fields : []);
+        }).catch((error) => {
+            if (!cancelled) setPolicyFieldsError(getErrorMessage(error) || "Additional policy questions could not be loaded.");
+        }).finally(() => {
+            if (!cancelled) setPolicyFieldsLoading(false);
+        });
+        return () => { cancelled = true; };
+    }, [selectedCategoryCode]);
+
 
     useEffect(() => {
         let cancelled = false;
@@ -581,6 +605,7 @@ function GuidedGrievanceWizard({
         description: descriptionText.slice(0, 10000),
         location: locationText.slice(0, 255),
         category_code: selectedCategoryCode || "",
+        custom_form_data: policyFieldValues,
         urgency: urgency || "medium",
         gpsLocation,
         photos: photos.map((item) => item.file)
@@ -633,6 +658,15 @@ function GuidedGrievanceWizard({
             }
             const isValidCivicIssue = await checkCivicScope();
             if (!isValidCivicIssue) return;
+        }
+        if (step === 4) {
+            for (const field of policyFields) {
+                const value = policyFieldValues[field.field_key];
+                if (field.is_required && (value === undefined || value === "" || (Array.isArray(value) && value.length === 0))) {
+                    setFormError((field.label || "This field") + " is required.");
+                    return;
+                }
+            }
         }
         if (step < 5) setStep((current) => current + 1);
     };
@@ -1013,6 +1047,44 @@ function GuidedGrievanceWizard({
                             </div>
                             {categoryError && <p className="mt-2 text-xs text-amber-700">{c.categoryError}</p>}
                         </SectionField>
+
+                        {policyFieldsLoading && <p className="text-xs text-slate-500">Loading additional questions for this category…</p>}
+                        {policyFieldsError && <Notice tone="warn">{policyFieldsError}</Notice>}
+                        {!policyFieldsLoading && policyFields.map((field) => {
+                            const value = policyFieldValues[field.field_key] ?? (field.field_type === "checkbox" ? false : field.field_type === "multiselect" ? [] : "");
+                            const update = (next) => setPolicyFieldValues((current) => ({ ...current, [field.field_key]: next }));
+                            return (
+                                <SectionField key={field.id} label={field.label} required={field.is_required} hint={field.helper_text}>
+                                    {field.field_type === "textarea" ? (
+                                        <textarea value={value} onChange={(event) => update(event.target.value)} placeholder={field.placeholder || ""} rows={3} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10" />
+                                    ) : field.field_type === "select" ? (
+                                        <select value={value} onChange={(event) => update(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10">
+                                            <option value="">Select an option</option>
+                                            {(field.options || []).map((option) => {
+                                                const optionValue = typeof option === "object" ? String(option.value) : String(option);
+                                                const optionLabel = typeof option === "object" ? String(option.label ?? option.value) : String(option);
+                                                return <option key={optionValue} value={optionValue}>{optionLabel}</option>;
+                                            })}
+                                        </select>
+                                    ) : field.field_type === "multiselect" ? (
+                                        <div className="space-y-2">
+                                            {(field.options || []).map((option) => {
+                                                const optionValue = typeof option === "object" ? String(option.value) : String(option);
+                                                const optionLabel = typeof option === "object" ? String(option.label ?? option.value) : String(option);
+                                                const checked = value.includes(optionValue);
+                                                return <label key={optionValue} className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={checked} onChange={(event) => update(event.target.checked ? [...value, optionValue] : value.filter((item) => item !== optionValue))} />{optionLabel}</label>;
+                                            })}
+                                        </div>
+                                    ) : field.field_type === "checkbox" ? (
+                                        <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={Boolean(value)} onChange={(event) => update(event.target.checked)} />{field.placeholder || field.label}</label>
+                                    ) : field.field_type === "file" ? (
+                                        <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">File fields are not enabled in this form yet. Please contact the department if supporting documents are required.</p>
+                                    ) : (
+                                        <input type={field.field_type === "number" ? "number" : field.field_type === "date" ? "date" : "text"} value={value} onChange={(event) => update(field.field_type === "number" ? (event.target.value === "" ? "" : Number(event.target.value)) : event.target.value)} placeholder={field.placeholder || ""} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10" />
+                                    )}
+                                </SectionField>
+                            );
+                        })}
                         {suggestedCategory && (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sage/20 bg-sage-light/10 p-4">
                                 <div className="flex items-start gap-3">
