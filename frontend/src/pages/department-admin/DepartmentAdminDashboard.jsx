@@ -29,11 +29,12 @@ function DepartmentAdminDashboard() {
         setLoading(true);
         setError("");
         try {
-            const [grievanceResponse, officerResponse, incidentResponse, workloadResponse] = await Promise.all([
+            const [grievanceResponse, officerResponse, incidentResponse, workloadResponse, recommendationResponse] = await Promise.all([
                 api.get("/api/grievances/"),
                 api.get("/api/workflow/officers"),
                 api.get("/api/incidents/"),
                 api.get("/api/coordination/workload/department"),
+                api.get("/api/coordination/workload/officer-recommendations"),
             ]);
             const rows = grievanceResponse.data || [];
             setSummary({
@@ -43,6 +44,7 @@ function DepartmentAdminDashboard() {
                 officers: (officerResponse.data || []).length,
                 incidents: (incidentResponse.data || []).length,
                 workload: workloadResponse.data || null,
+                officerRecommendations: recommendationResponse.data || null,
             });
         } catch (err) {
             setError(getErrorMessage(err));
@@ -135,6 +137,56 @@ function DepartmentAdminDashboard() {
                         </Card>
                     </div>
                 </section>
+            )}
+
+            {summary?.officerRecommendations && (
+                <Card
+                    title={t("Officer workload balance")}
+                    subtitle={t("Suggested assignment order based on live workload. Recommendations do not assign or move tasks automatically.")}
+                >
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                        <span>{summary.officerRecommendations.department_name}</span>
+                        <span>{summary.officerRecommendations.unassigned_active_count} {t("unassigned active tasks")}</span>
+                    </div>
+                    <p className="mb-4 text-xs text-slate-500">{summary.officerRecommendations.ranking_method}</p>
+                    {summary.officerRecommendations.eligible_officers?.length ? (
+                        <div className="space-y-2">
+                            {summary.officerRecommendations.eligible_officers.map((officer) => (
+                                <div key={officer.officer_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-beige p-3">
+                                    <div>
+                                        <p className="text-sm font-semibold text-slate-800">
+                                            {officer.recommendation_rank}. {officer.officer_name}
+                                        </p>
+                                        <p className="mt-1 text-xs text-slate-500">
+                                            {officer.designation || t("Officer")} · {t(officer.availability_status)} · {officer.active_tasks} {t("active")} · {officer.overdue_tasks} {t("overdue")} · {officer.due_within_48_hours} {t("due soon")}
+                                        </p>
+                                    </div>
+                                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                                        {t("Recommended order")} #{officer.recommendation_rank}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="py-3 text-sm text-slate-500">{t("No officers are currently eligible for new assignments.")}</p>
+                    )}
+                    {summary.officerRecommendations.unassigned_active_tasks?.length > 0 && (
+                        <div className="mt-4 border-t border-beige pt-3">
+                            <p className="mb-2 text-sm font-semibold text-slate-800">{t("Unassigned tasks to review")}</p>
+                            <ul className="space-y-2">
+                                {summary.officerRecommendations.unassigned_active_tasks.slice(0, 5).map((task) => (
+                                    <li key={task.task_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                        <span className="text-slate-700">#{task.task_id} · {task.title}</span>
+                                        <span className="text-xs text-slate-500">{task.status.replaceAll("_", " ")}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+                    <div className="mt-4 flex justify-end">
+                        <Button to="/department-admin/tasks" size="sm" variant="secondary">{t("Review assignments")}</Button>
+                    </div>
+                </Card>
             )}
 
             <section>
