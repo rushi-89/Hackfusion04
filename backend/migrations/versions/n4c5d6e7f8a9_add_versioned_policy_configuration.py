@@ -176,6 +176,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("grievances", "custom_form_data")
     op.drop_index("ix_grievances_policy_version_id", table_name="grievances")
     op.drop_constraint(
         "fk_grievances_policy_version_id",
