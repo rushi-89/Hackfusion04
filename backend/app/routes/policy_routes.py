@@ -910,6 +910,38 @@ def validate_form_field_configuration(
     return (normalized or None), normalized_options
 
 
+def ensure_form_field_scope_is_unique(
+    db: Session,
+    policy_version_id: int,
+    field_key: str,
+    category_code: str | None,
+    exclude_field_id: int | None = None,
+) -> None:
+    """Prevent two simultaneously visible fields from sharing one payload key."""
+    query = db.query(PolicyFormField).filter(
+        PolicyFormField.policy_version_id == policy_version_id,
+        PolicyFormField.field_key == field_key,
+    )
+    if exclude_field_id is not None:
+        query = query.filter(PolicyFormField.id != exclude_field_id)
+
+    for existing in query.all():
+        # A global field is visible for every category. Category-specific
+        # fields overlap only when they belong to the same category.
+        if (
+            existing.category_code is None
+            or category_code is None
+            or existing.category_code == category_code
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "A field with this key already exists in an overlapping policy form scope.",
+                    "field_key": field_key,
+                },
+            )
+
+
 def serialize_form_field(item: PolicyFormField) -> dict:
     return {
         "id": item.id,
@@ -1001,9 +1033,13 @@ def create_policy_form_field(
         ).first()
         if not category:
             raise HTTPException(status_code=422, detail="Category does not belong to this policy version.")
+    normalized_category_code = payload.category_code.strip().upper() if payload.category_code else None
+    ensure_form_field_scope_is_unique(
+        db, version.id, payload.field_key, normalized_category_code
+    )
     field = PolicyFormField(
         policy_version_id=version.id,
-        **{**payload.model_dump(), "category_code": payload.category_code.strip().upper() if payload.category_code else None,
+        **{**payload.model_dump(), "category_code": normalized_category_code,
            "validation_config": validation_config, "options": options},
     )
     db.add(field)
@@ -1073,6 +1109,10 @@ def update_policy_form_field(
     values["options"] = next_options
 
     next_category_code = values.get("category_code", field.category_code)
+    next_field_key = values.get("field_key", field.field_key)
+    ensure_form_field_scope_is_unique(
+        db, version.id, next_field_key, next_category_code, exclude_field_id=field.id
+    )
     if next_category_code and not db.query(PolicyVersionCategory.id).filter(
         PolicyVersionCategory.policy_version_id == version.id,
         PolicyVersionCategory.category_code == next_category_code,
