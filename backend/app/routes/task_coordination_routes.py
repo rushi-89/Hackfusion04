@@ -1329,7 +1329,7 @@ def scan_overdue_department_tasks(
     return _scan_overdue_department_tasks(db, actor=current_user)
 
 
-@router.post("/api/internal/coordination/scan-overdue")
+@router.post("/internal/scan-overdue")
 def run_scheduled_overdue_task_scan(
     db: Session = Depends(get_db),
     job_key: str | None = Header(default=None, alias="X-Task-Escalation-Key"),
