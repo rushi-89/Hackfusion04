@@ -35,7 +35,7 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: sqlite:///./test.db
-        run: python -m unittest test_ai_category_pipeline test_ai_provider_failover test_workflow_policy test_historical_retriever test_civic_relevance_gate test_grievance_submission_route test_grievance_email_events test_automation_outbox_delivery test_incident_clustering test_incident_notifications test_incident_impact test_incident_assignment test_predictive_intelligence test_resolution_recommendations test_citizen_resolution_review test_citizen_profile_settings test_pipeline_orchestration test_task_coordination_logic test_multi_department_impact test_task_coordination_api -v
+        run: python -m unittest test_ai_category_pipeline test_ai_provider_failover test_workflow_policy test_historical_retriever test_civic_relevance_gate test_grievance_submission_route test_grievance_email_events test_automation_outbox_delivery test_incident_clustering test_incident_notifications test_incident_impact test_incident_assignment test_predictive_intelligence test_resolution_recommendations test_citizen_resolution_review test_citizen_profile_settings test_pipeline_orchestration test_task_coordination_logic test_multi_department_impact test_task_coordination_api test_untrusted_input_security -v
 
   frontend-build:
     name: Frontend production build
