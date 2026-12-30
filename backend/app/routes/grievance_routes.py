@@ -21,7 +21,7 @@ from app.models.grievance import Grievance
 from app.models.user import User
 from app.models.role_profiles import DepartmentAdmin, Officer, SystemAdmin
 from app.models.grievance_category import GrievanceCategory
-from app.models.policy_version import PolicyFormField, PolicyVersion
+from app.models.policy_version import PolicyFormField, PolicyVersion, PolicyVersionCategory
 from app.models.incident import Incident
 from app.models.workflow import GrievanceSupporter, Notification
 from app.models.grievance_attachment import GrievanceAttachment
@@ -343,11 +343,19 @@ def create_grievance(
     # A citizen may choose a category from the official master. Validate the
     # code server-side and still run policy checks before department routing.
     if grievance_data.category_code:
-        selected_category = db.query(GrievanceCategory).filter(
-            GrievanceCategory.category_code == grievance_data.category_code.strip().upper()
+        selected_policy = db.query(PolicyVersion).filter(
+            PolicyVersion.status == "active"
+        ).first()
+        if not selected_policy:
+            raise HTTPException(status_code=503, detail="Active policy configuration is unavailable.")
+        selected_category = db.query(PolicyVersionCategory).filter(
+            PolicyVersionCategory.policy_version_id == selected_policy.id,
+            PolicyVersionCategory.category_code == grievance_data.category_code.strip().upper()
         ).first()
         if not selected_category:
-            raise HTTPException(status_code=422, detail="Please select a valid grievance category.")
+            raise HTTPException(status_code=422, detail="Please select a category included in the active policy version.")
+        state["policy_version_id"] = selected_policy.id
+        state["policy_version"] = selected_policy.version_code
         state["category_code"] = selected_category.category_code
         state["ai_category"] = f"{selected_category.category} / {selected_category.subcategory}"
         state["confidence"] = 1.0
@@ -386,9 +394,10 @@ def create_grievance(
 
     category = None
     category_code = state.get("category_code")
-    if category_code:
-        category = db.query(GrievanceCategory).filter(
-            GrievanceCategory.category_code == category_code
+    if category_code and state.get("policy_version_id"):
+        category = db.query(PolicyVersionCategory).filter(
+            PolicyVersionCategory.policy_version_id == state["policy_version_id"],
+            PolicyVersionCategory.category_code == category_code,
         ).first()
 
     requires_review = bool(
