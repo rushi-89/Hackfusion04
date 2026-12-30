@@ -11,6 +11,7 @@ class GrievanceCreate(BaseModel):
     longitude: float | None = Field(default=None, ge=-180, le=180)
     category_code: str | None = Field(default=None, min_length=2, max_length=20)
     urgency: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
+    custom_form_data: dict[str, Any] = Field(default_factory=dict)
 
 
 class GrievanceResponse(BaseModel):
