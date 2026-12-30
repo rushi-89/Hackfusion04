@@ -124,7 +124,7 @@ function DepartmentAdminDashboard() {
                                                     <p className="text-sm font-semibold text-slate-800">#{task.task_id} · {task.title}</p>
                                                     <p className="mt-1 text-xs text-slate-500">{t("Grievance")} #{task.grievance_id} · {task.assigned_officer_name || t("Unassigned")}</p>
                                                 </div>
-                                                <span className={\`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold \${task.attention_reason === "overdue" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}\`}>{task.attention_reason.replaceAll("_", " ")}</span>
+                                                <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${task.attention_reason === "overdue" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{task.attention_reason.replaceAll("_", " ")}</span>
                                             </div>
                                             <p className="mt-1 text-[11px] text-slate-500">{t("Deadline")}: {task.deadline ? new Date(task.deadline).toLocaleString() : "—"}</p>
                                         </li>
