@@ -3,6 +3,11 @@ import logging
 from collections import Counter
 
 from app.services.history_provenance import verified_real_history_filter
+from app.security.untrusted_input import (
+    detect_untrusted_instructions,
+    merge_retrieved_case_findings,
+    redact_personal_identifiers,
+)
 
 from app.ai.embeddings import EMBEDDING_MODEL, embed_text
 from app.ai.state import GrievanceState
@@ -98,16 +103,20 @@ def historical_retriever(state: GrievanceState, db=None, top_k: int = DEFAULT_TO
                 part for part in (case.broad_location_locality, case.broad_location_taluka)
                 if part
             )
+            case_text = " ".join(part for part in (case.complaint_text or "", case.resolution_text or "") if part)
+            security_codes = detect_untrusted_instructions(case_text)
             matches.append({
                 "grievance_code": case.grievance_code,
-                "complaint_excerpt": (case.complaint_text or "")[:280],
+                "complaint_excerpt": redact_personal_identifiers((case.complaint_text or "")[:280]),
                 "category_code": case.category_code,
                 "category": case.category,
                 "subcategory": case.subcategory,
                 "department_code": case.department_code,
                 "broad_location": broad_location,
                 "status": case.status,
-                "resolution_text": (case.resolution_text or "")[:600],
+                "resolution_text": redact_personal_identifiers((case.resolution_text or "")[:600]),
+                "security_signal_codes": security_codes,
+                "contains_untrusted_instructions": bool(security_codes),
                 "resolution_date": case.resolution_date.isoformat() if case.resolution_date else None,
                 "sla_days": case.sla_days,
                 "similarity_score": round(score, 4),
@@ -118,6 +127,7 @@ def historical_retriever(state: GrievanceState, db=None, top_k: int = DEFAULT_TO
             })
 
         state["similar_grievances"] = matches
+        state["security_assessment"] = merge_retrieved_case_findings(state.get("security_assessment"), matches)
         state["historical_evidence_summary"] = _build_summary(matches)
         state["historical_retrieval_status"] = "completed"
         state["historical_embedding_model"] = EMBEDDING_MODEL
