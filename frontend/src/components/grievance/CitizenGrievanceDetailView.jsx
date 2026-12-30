@@ -214,6 +214,9 @@ function CitizenGrievanceDetailView({ grievance }) {
     const [reviewInformation, setReviewInformation] = useState(null);
     const [reviewInformationError, setReviewInformationError] = useState("");
     const [reviewResponse, setReviewResponse] = useState("");
+    const [reviewPhoto, setReviewPhoto] = useState(null);
+    const [uploadedReviewPhoto, setUploadedReviewPhoto] = useState(null);
+    const [uploadingReviewPhoto, setUploadingReviewPhoto] = useState(false);
     const [submittingReviewResponse, setSubmittingReviewResponse] = useState(false);
     const [reviewResponseMessage, setReviewResponseMessage] = useState("");
 
@@ -254,11 +257,34 @@ function CitizenGrievanceDetailView({ grievance }) {
         return () => window.clearInterval(interval);
     }, [loadDetails]);
 
+    const uploadReviewPhoto = async () => {
+        if (!reviewPhoto) return;
+        const formData = new FormData();
+        formData.append("file", reviewPhoto);
+        setUploadingReviewPhoto(true);
+        setReviewInformationError("");
+        try {
+            const result = await api.post("/api/workflow/grievances/" + grievance.id + "/attachments", formData, { headers: { "Content-Type": "multipart/form-data" } });
+            setUploadedReviewPhoto(result.data);
+            setReviewPhoto(null);
+            setReviewResponseMessage("Photo uploaded successfully. Now send your response.");
+            await loadDetails(true);
+        } catch (err) {
+            setReviewInformationError(getErrorMessage(err));
+        } finally {
+            setUploadingReviewPhoto(false);
+        }
+    };
+
     const submitReviewResponse = async (event) => {
         event.preventDefault();
         const responseText = reviewResponse.trim();
         if (responseText.length < 10) {
             setReviewInformationError("Please provide at least 10 characters of useful information.");
+            return;
+        }
+        if (reviewInformation?.require_photo && !uploadedReviewPhoto?.id) {
+            setReviewInformationError("The reviewer requested a photo. Upload one before sending your response.");
             return;
         }
         setSubmittingReviewResponse(true);
@@ -267,12 +293,14 @@ function CitizenGrievanceDetailView({ grievance }) {
         try {
             const result = await api.post("/api/grievances/" + grievance.id + "/review-response", {
                 response: responseText,
+                photo_attachment_id: uploadedReviewPhoto?.id || null,
             });
             setReviewInformation((current) => ({
                 ...(current || {}),
                 requested: true,
                 pending: false,
                 response: responseText,
+                response_attachment_id: uploadedReviewPhoto?.id || null,
                 responded_at: result.data.responded_at,
             }));
             setReviewResponse("");
@@ -360,11 +388,20 @@ function CitizenGrievanceDetailView({ grievance }) {
                                             className="mt-1 w-full rounded-xl border border-amber-200 bg-white px-3 py-3 text-sm font-normal text-slate-700 outline-none transition focus:border-amber-400 focus:ring-4 focus:ring-amber-100"
                                         />
                                     </label>
+                                    {reviewInformation.require_photo && (
+                                        <div className="rounded-xl border border-amber-200 bg-white p-3">
+                                            <p className="text-sm font-semibold text-slate-800">Photo requested by the reviewer</p>
+                                            <p className="mt-1 text-xs text-slate-500">Choose a recent JPG, PNG or WEBP photo (maximum 5 MB). On mobile, you can use the camera.</p>
+                                            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { setReviewPhoto(event.target.files?.[0] || null); setUploadedReviewPhoto(null); }} className="mt-3 block w-full text-xs text-slate-600" />
+                                            <button type="button" onClick={uploadReviewPhoto} disabled={!reviewPhoto || uploadingReviewPhoto} className="mt-2 rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900 disabled:opacity-50">{uploadingReviewPhoto ? "Uploading…" : "Upload photo"}</button>
+                                            {uploadedReviewPhoto && <p className="mt-2 text-xs font-semibold text-emerald-700">Uploaded: {uploadedReviewPhoto.file_name}</p>}
+                                        </div>
+                                    )}
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                         <p className="text-[11px] text-amber-900/70">Your response will be visible to the authorized review team.</p>
                                         <button
                                             type="submit"
-                                            disabled={submittingReviewResponse || reviewResponse.trim().length < 10}
+                                            disabled={submittingReviewResponse || reviewResponse.trim().length < 10 || (reviewInformation.require_photo && !uploadedReviewPhoto?.id)}
                                             className="inline-flex items-center gap-2 rounded-xl bg-amber-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-900 disabled:cursor-not-allowed disabled:opacity-50"
                                         >
                                             <Send size={15} /> {submittingReviewResponse ? "Sending…" : "Send response"}
