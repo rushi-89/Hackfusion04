@@ -111,6 +111,13 @@ class PolicyFormField(Base):
             "category_code",
             "is_active",
         ),
+        Index(
+            "uq_policy_form_fields_global_key",
+            "policy_version_id",
+            "field_key",
+            unique=True,
+            postgresql_where=text("category_code IS NULL"),
+        ),
     )
 
     id = Column(Integer, primary_key=True)
