@@ -23,6 +23,7 @@ from app.models.grievance_category import GrievanceCategory
 from app.models.policy_version import PolicyFormField
 from app.models.incident import Incident
 from app.models.workflow import GrievanceSupporter, Notification
+from app.models.grievance_attachment import GrievanceAttachment
 from app.services.incident_clustering import cluster_grievance
 from app.services.incident_notifications import notify_incident_citizens
 from app.services.human_review_triage import score_human_review_item
@@ -39,6 +40,7 @@ router = APIRouter(prefix="/api/grievances", tags=["Grievances"])
 
 class GrievanceReviewResponseRequest(BaseModel):
     response: str = Field(min_length=10, max_length=3000)
+    photo_attachment_id: int | None = None
 
 
 def _check_civic_relevance(state: dict, db: Session) -> dict:
@@ -811,6 +813,8 @@ def get_review_information_request(
         "request_note": metadata.get("request_note"),
         "requested_at": metadata.get("requested_at") or event.get("occurred_at"),
         "response": response,
+        "require_photo": bool(metadata.get("require_photo")),
+        "response_attachment_id": metadata.get("response_attachment_id"),
         "responded_at": metadata.get("responded_at"),
     }
 
@@ -840,6 +844,25 @@ def submit_review_information_response(
     response_text = payload.response.strip()
     if len(response_text) < 10:
         raise HTTPException(status_code=422, detail="Please provide at least 10 characters of useful information.")
+    response_attachment = None
+    if metadata.get("require_photo"):
+        if not payload.photo_attachment_id:
+            raise HTTPException(status_code=422, detail="This request requires a photo from the citizen.")
+        response_attachment = db.query(GrievanceAttachment).filter(
+            GrievanceAttachment.id == payload.photo_attachment_id,
+            GrievanceAttachment.grievance_id == grievance.id,
+            GrievanceAttachment.uploaded_by_user_id == current_user.id,
+        ).first()
+        if not response_attachment:
+            raise HTTPException(status_code=403, detail="The photo must be uploaded by you for this grievance.")
+        requested_at = metadata.get("requested_at") or request_event.get("occurred_at")
+        if requested_at and response_attachment.uploaded_at:
+            requested_dt = datetime.fromisoformat(requested_at.replace("Z", "+00:00"))
+            uploaded_dt = response_attachment.uploaded_at
+            if uploaded_dt.tzinfo is None:
+                uploaded_dt = uploaded_dt.replace(tzinfo=timezone.utc)
+            if uploaded_dt < requested_dt:
+                raise HTTPException(status_code=422, detail="Please upload a new photo after the admin's request.")
     now = datetime.now(timezone.utc)
     updated_event = dict(request_event)
     updated_metadata = dict(metadata)
@@ -847,6 +870,8 @@ def submit_review_information_response(
         "response": response_text,
         "responded_at": now.isoformat(),
         "responded_by_user_id": current_user.id,
+        "response_attachment_id": response_attachment.id if response_attachment else None,
+        "response_attachment_name": response_attachment.file_name if response_attachment else None,
     })
     updated_event["metadata"] = updated_metadata
     history[request_index] = updated_event
