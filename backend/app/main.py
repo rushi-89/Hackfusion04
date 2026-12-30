@@ -20,6 +20,7 @@ from app.routes.predictive_routes import router as predictive_router
 from app.routes.internal_automation_routes import router as internal_automation_router
 from app.routes.community_routes import router as community_router
 from app.routes.task_coordination_routes import router as task_coordination_router
+from app.routes.policy_routes import router as policy_router
 
 
 app = FastAPI(
@@ -59,6 +60,7 @@ app.include_router(predictive_router)
 app.include_router(internal_automation_router)
 app.include_router(community_router)
 app.include_router(task_coordination_router)
+app.include_router(policy_router)
 
 
 @app.on_event("startup")
