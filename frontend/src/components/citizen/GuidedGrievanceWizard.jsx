@@ -1058,7 +1058,7 @@ function GuidedGrievanceWizard({
                                     {field.field_type === "textarea" ? (
                                         <textarea value={value} onChange={(event) => update(event.target.value)} placeholder={field.placeholder || ""} required={Boolean(field.is_required)} minLength={field.validation_config?.min_length} maxLength={field.validation_config?.max_length} rows={3} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10" />
                                     ) : field.field_type === "select" ? (
-                                        <select value={value} onChange={(event) => update(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10">
+                                        <select value={value} onChange={(event) => update(event.target.value)} required={Boolean(field.is_required)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10">
                                             <option value="">Select an option</option>
                                             {(field.options || []).map((option) => {
                                                 const optionValue = typeof option === "object" ? String(option.value) : String(option);
