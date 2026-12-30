@@ -4,7 +4,7 @@ The parent grievance remains the citizen-facing case. These endpoints manage
 its independent departmental work items without creating extra Resolution rows.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -332,6 +332,125 @@ def _escalation_payload(db: Session, escalation: TaskEscalation) -> dict:
         "decision_reason": escalation.decision_reason,
         "detected_at": escalation.detected_at,
         "resolved_at": escalation.resolved_at,
+    }
+
+
+@router.get("/workload/overview")
+def get_department_workload_overview(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return operational workload and deadline signals for system administrators."""
+    if current_user.role != "system_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only system administrators can view the cross-department workload overview.",
+        )
+
+    now = _now()
+    due_soon_cutoff = now + timedelta(hours=48)
+    departments = db.query(Department).filter(
+        Department.is_active.is_(True)
+    ).order_by(Department.name.asc()).all()
+    tasks = db.query(GrievanceTask).order_by(
+        GrievanceTask.deadline.asc(),
+        GrievanceTask.id.asc(),
+    ).all()
+
+    tasks_by_department: dict[int, list[GrievanceTask]] = {}
+    for task in tasks:
+        tasks_by_department.setdefault(task.department_id, []).append(task)
+
+    department_rows = []
+    totals = {
+        "total_tasks": 0,
+        "active_tasks": 0,
+        "overdue_tasks": 0,
+        "due_within_48_hours": 0,
+        "blocked_tasks": 0,
+        "unassigned_active_tasks": 0,
+        "awaiting_department_approval": 0,
+    }
+    for department in departments:
+        department_tasks = tasks_by_department.get(department.id, [])
+        status_counts: dict[str, int] = {}
+        overdue = []
+        due_soon = []
+        blocked = []
+        unassigned = []
+        awaiting_approval = 0
+
+        for task in department_tasks:
+            status_counts[task.status] = status_counts.get(task.status, 0) + 1
+            active = task.status not in {"completed", "cancelled"}
+            if active and task.deadline < now:
+                overdue.append(task)
+            elif active and now <= task.deadline <= due_soon_cutoff:
+                due_soon.append(task)
+            if task.status == "blocked":
+                blocked.append(task)
+            if active and task.assigned_officer_id is None:
+                unassigned.append(task)
+            if task.status == "awaiting_department":
+                awaiting_approval += 1
+
+        active_count = sum(
+            1 for task in department_tasks
+            if task.status not in {"completed", "cancelled"}
+        )
+        totals["total_tasks"] += len(department_tasks)
+        totals["active_tasks"] += active_count
+        totals["overdue_tasks"] += len(overdue)
+        totals["due_within_48_hours"] += len(due_soon)
+        totals["blocked_tasks"] += len(blocked)
+        totals["unassigned_active_tasks"] += len(unassigned)
+        totals["awaiting_department_approval"] += awaiting_approval
+
+        attention_tasks = []
+        seen_task_ids = set()
+        for task, reason in (
+            [(item, "overdue") for item in overdue]
+            + [(item, "blocked") for item in blocked]
+            + [(item, "due_within_48_hours") for item in due_soon]
+            + [(item, "unassigned") for item in unassigned]
+            + [
+                (item, "awaiting_department_approval")
+                for item in department_tasks
+                if item.status == "awaiting_department"
+            ]
+        ):
+            if task.id in seen_task_ids:
+                continue
+            seen_task_ids.add(task.id)
+            attention_tasks.append({
+                "task_id": task.id,
+                "title": task.title,
+                "status": task.status,
+                "deadline": task.deadline,
+                "attention_reason": reason,
+            })
+            if len(attention_tasks) >= 25:
+                break
+
+        department_rows.append({
+            "department_id": department.id,
+            "department_name": department.name,
+            "total_tasks": len(department_tasks),
+            "active_tasks": active_count,
+            "status_counts": status_counts,
+            "overdue_tasks": len(overdue),
+            "due_within_48_hours": len(due_soon),
+            "blocked_tasks": len(blocked),
+            "unassigned_active_tasks": len(unassigned),
+            "awaiting_department_approval": awaiting_approval,
+            "attention_tasks": attention_tasks,
+        })
+
+    return {
+        "generated_at": now,
+        "due_soon_window_hours": 48,
+        "totals": totals,
+        "departments": department_rows,
     }
 
 
