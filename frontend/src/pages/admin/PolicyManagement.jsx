@@ -308,7 +308,7 @@ function PolicyManagement() {
                                     </div>
                                     <div className="flex flex-wrap gap-2">
                                         <Button size="sm" variant="secondary" loading={slaPreviewLoading} onClick={loadSlaPreview} icon={FileText}>Preview SLA changes</Button>
-                                        <Button size="sm" variant="danger" loading={busy} disabled={!slaPreview || slaPreview.policy?.id !== selectedId || slaPreview.counts.actual_changes === 0} onClick={applySlaRecalculation}>Apply recalculation</Button>
+                                        <Button size="sm" variant="danger" loading={busy} disabled={selected?.status !== "active" || !slaPreview || slaPreview.policy?.id !== selectedId || slaPreview.counts.actual_changes === 0} onClick={applySlaRecalculation}>Apply recalculation</Button>
                                     </div>
                                 </div>
                                 {slaPreview && <div className="mt-3 space-y-3 rounded-lg border border-rose-200 bg-white p-3">
@@ -319,6 +319,7 @@ function PolicyManagement() {
                                         <ImpactCount label="Excluded terminal" count={slaPreview.counts.excluded_terminal_grievances} />
                                     </div>
                                     <p className="text-xs text-slate-600">{slaPreview.safety.note}</p>
+                                    {selected?.status === "draft" && <p className="text-xs text-amber-800">Draft policy preview only. Activate this policy first, then generate a fresh preview before applying SLA changes to existing grievances.</p>}
                                     <p className="text-xs font-medium text-rose-800">This changes existing grievance SLA snapshots and due dates. It does not change department task deadlines.</p>
                                     <div className="max-h-64 space-y-2 overflow-y-auto">
                                         {slaPreview.changes.slice(0, 100).map((change) => <div key={change.grievance_id} className="rounded-lg border border-slate-100 p-2 text-xs text-slate-700">
