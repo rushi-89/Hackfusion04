@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import hashlib
 import json
 import re
@@ -439,7 +439,7 @@ def preview_sla_recalculation(
         new_days = sla_by_category.get(row.category_code)
         if new_days is None:
             continue
-        new_due_at = row.created_at + __import__("datetime").timedelta(days=new_days)
+        new_due_at = row.created_at + timedelta(days=new_days)
         if row.sla_days_snapshot != new_days or row.sla_due_at != new_due_at:
             changes.append({
                 "grievance_id": row.id,
