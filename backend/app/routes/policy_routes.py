@@ -205,12 +205,49 @@ def activate_policy_version(
     active_category_codes = {
         row[0] for row in db.query(GrievanceCategory.category_code).all()
     }
-    snapshot_codes = {item.category_code for item in category_rows}
+    category_code_list = [item.category_code for item in category_rows]
+    snapshot_codes = set(category_code_list)
+    duplicate_codes = sorted({
+        code for code in category_code_list if category_code_list.count(code) > 1
+    })
+    if duplicate_codes:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Policy contains duplicate category rules.",
+                "category_codes": duplicate_codes,
+            },
+        )
+
+    unknown_codes = sorted(snapshot_codes - active_category_codes)
+    if unknown_codes:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Policy contains categories that are not in the official category master.",
+                "category_codes": unknown_codes,
+            },
+        )
+
     missing = sorted(active_category_codes - snapshot_codes)
     if missing:
         raise HTTPException(
             status_code=422,
             detail={"message": "Policy is missing category rules from the official category master.", "category_codes": missing},
+        )
+
+    unsafe_categories = sorted(
+        item.category_code
+        for item in category_rows
+        if (item.sensitive or item.identity_hiding) and item.auto_resolution_allowed
+    )
+    if unsafe_categories:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Sensitive or identity-protected categories cannot allow automatic resolution.",
+                "category_codes": unsafe_categories,
+            },
         )
 
     form_fields = db.query(PolicyFormField).filter(
