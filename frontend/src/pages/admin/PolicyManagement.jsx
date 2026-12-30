@@ -308,7 +308,7 @@ function PolicyManagement() {
                                     </div>
                                     <div className="flex flex-wrap gap-2">
                                         <Button size="sm" variant="secondary" loading={slaPreviewLoading} onClick={loadSlaPreview} icon={FileText}>Preview SLA changes</Button>
-                                        <Button size="sm" color="danger" loading={busy} disabled={!slaPreview || slaPreview.policy?.id !== selectedId || slaPreview.counts.actual_changes === 0} onClick={applySlaRecalculation}>Apply recalculation</Button>
+                                        <Button size="sm" variant="danger" loading={busy} disabled={!slaPreview || slaPreview.policy?.id !== selectedId || slaPreview.counts.actual_changes === 0} onClick={applySlaRecalculation}>Apply recalculation</Button>
                                     </div>
                                 </div>
                                 {slaPreview && <div className="mt-3 space-y-3 rounded-lg border border-rose-200 bg-white p-3">
