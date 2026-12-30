@@ -71,6 +71,19 @@ class TaskTransferRequest(BaseModel):
         return cleaned
 
 
+class GrievanceTransferRequest(BaseModel):
+    to_department_id: int = Field(gt=0)
+    reason: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def transfer_reason_must_not_be_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("Please provide a meaningful transfer reason.")
+        return cleaned
+
+
 class TaskEscalationDecisionRequest(BaseModel):
     final_department_id: int = Field(gt=0)
     decision_reason: str = Field(min_length=10, max_length=3000)
