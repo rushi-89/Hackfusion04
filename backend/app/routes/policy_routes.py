@@ -142,6 +142,25 @@ def create_policy_draft(
                 policy_note=item.policy_note,
             ))
 
+        active_form_fields = db.query(PolicyFormField).filter(
+            PolicyFormField.policy_version_id == active.id
+        ).all()
+        for item in active_form_fields:
+            db.add(PolicyFormField(
+                policy_version_id=draft.id,
+                category_code=item.category_code,
+                field_key=item.field_key,
+                label=item.label,
+                field_type=item.field_type,
+                placeholder=item.placeholder,
+                helper_text=item.helper_text,
+                is_required=item.is_required,
+                validation_config=item.validation_config,
+                options=item.options,
+                display_order=item.display_order,
+                is_active=item.is_active,
+            ))
+
         db.add(AuditLog(
             actor_user_id=admin.id,
             action="POLICY_DRAFT_CREATED",
@@ -150,6 +169,7 @@ def create_policy_draft(
                 "version_code": draft.version_code,
                 "cloned_from_policy_version_id": active.id,
                 "category_count": len(active_categories),
+                "form_field_count": len(active_form_fields),
             },
         ))
         db.commit()
