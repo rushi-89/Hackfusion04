@@ -313,6 +313,8 @@ def create_grievance(
     state["security_assessment"] = assess_citizen_complaint(
         state["title"], state["description"]
     )
+    # Establish the security hold before any AI node sees the complaint.
+    apply_security_policy(state)
 
     # This check is mandatory even when the citizen manually chooses a category.
     # Out-of-scope and unclear reports must not be stored or sent for admin review.
