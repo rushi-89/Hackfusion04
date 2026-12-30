@@ -248,6 +248,7 @@ def _task_payload(db: Session, task: GrievanceTask) -> dict:
     return {
         "id": task.id,
         "grievance_id": task.grievance_id,
+        "policy_version_id": task.policy_version_id,
         "title": task.title,
         "description": task.description,
         "department_id": task.department_id,
@@ -580,6 +581,7 @@ def create_grievance_task(
     blocked = any(item.status != "completed" for item in prerequisites)
     task = GrievanceTask(
         grievance_id=grievance_id,
+        policy_version_id=grievance.policy_version_id,
         title=data.title.strip(),
         description=data.description.strip() if data.description else None,
         department_id=department.id,
@@ -602,6 +604,7 @@ def create_grievance_task(
 
     _audit(db, task, current_user, "task_created", {
         "department_id": department.id,
+        "policy_version_id": task.policy_version_id,
         "deadline": data.deadline.isoformat(),
         "dependency_task_ids": data.dependency_task_ids,
         "required_for_closure": data.required_for_closure,
