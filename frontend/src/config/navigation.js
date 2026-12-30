@@ -18,6 +18,7 @@ import {
     Clock3,
     HeartHandshake,
     Network,
+    Settings2,
 } from "lucide-react";
 
 export const NAVIGATION = {
@@ -55,6 +56,7 @@ export const NAVIGATION = {
         { name: "All Grievances", to: "/admin/grievances", icon: FileText },
         { name: "Human Review Centre", to: "/admin/review", icon: ShieldCheck },
         { name: "Department Coordination", to: "/admin/coordination", icon: Network },
+        { name: "Policy Configuration", to: "/admin/policies", icon: Settings2 },
         { name: "Manage Users", to: "/admin/users", icon: Users },
         { name: "Manage Departments", to: "/admin/departments", icon: Building2 },
         { name: "Manage Categories", to: "/admin/categories", icon: Tags },
