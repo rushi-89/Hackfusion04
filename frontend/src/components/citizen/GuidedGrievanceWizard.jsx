@@ -1056,7 +1056,7 @@ function GuidedGrievanceWizard({
                             return (
                                 <SectionField key={field.id} label={field.label} required={field.is_required} hint={field.helper_text}>
                                     {field.field_type === "textarea" ? (
-                                        <textarea value={value} onChange={(event) => update(event.target.value)} placeholder={field.placeholder || ""} rows={3} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10" />
+                                        <textarea value={value} onChange={(event) => update(event.target.value)} placeholder={field.placeholder || ""} required={Boolean(field.is_required)} minLength={field.validation_config?.min_length} maxLength={field.validation_config?.max_length} rows={3} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10" />
                                     ) : field.field_type === "select" ? (
                                         <select value={value} onChange={(event) => update(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10">
                                             <option value="">Select an option</option>
@@ -1080,7 +1080,7 @@ function GuidedGrievanceWizard({
                                     ) : field.field_type === "file" ? (
                                         <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">File fields are not enabled in this form yet. Please contact the department if supporting documents are required.</p>
                                     ) : (
-                                        <input type={field.field_type === "number" ? "number" : field.field_type === "date" ? "date" : "text"} value={value} onChange={(event) => update(field.field_type === "number" ? (event.target.value === "" ? "" : Number(event.target.value)) : event.target.value)} placeholder={field.placeholder || ""} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10" />
+                                        <input type={field.field_type === "number" ? "number" : field.field_type === "date" ? "date" : "text"} value={value} onChange={(event) => update(field.field_type === "number" ? (event.target.value === "" ? "" : Number(event.target.value)) : event.target.value)} placeholder={field.placeholder || ""} required={Boolean(field.is_required)} min={field.field_type === "number" ? field.validation_config?.min : undefined} max={field.field_type === "number" ? field.validation_config?.max : undefined} minLength={field.field_type === "text" ? field.validation_config?.min_length : undefined} maxLength={field.field_type === "text" ? field.validation_config?.max_length : undefined} pattern={field.field_type === "text" ? field.validation_config?.pattern : undefined} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sage focus:ring-4 focus:ring-sage/10" />
                                     )}
                                 </SectionField>
                             );
