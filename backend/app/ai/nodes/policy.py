@@ -69,13 +69,27 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
             PolicyVersion.status == "active"
         ).first()
         category = None
-        if active_policy and category_code:
+        intake_policy_version_id = state.get("policy_version_id")
+        policy_changed_during_intake = (
+            active_policy is not None
+            and intake_policy_version_id is not None
+            and intake_policy_version_id != active_policy.id
+        )
+        if active_policy and category_code and not policy_changed_during_intake:
             category = db.query(PolicyVersionCategory).filter(
                 PolicyVersionCategory.policy_version_id == active_policy.id,
                 PolicyVersionCategory.category_code == category_code,
             ).first()
 
-        if not active_policy:
+        if policy_changed_during_intake:
+            policy_flags.append("POLICY_CHANGED_DURING_INTAKE")
+            requires_human_review = True
+            human_review_reasons.append(
+                "The active policy changed after intake classification; the grievance must be "
+                "reclassified against the current policy before submission."
+            )
+            state["auto_resolution_allowed"] = False
+        elif not active_policy:
             policy_flags.append("ACTIVE_POLICY_UNAVAILABLE")
             requires_human_review = True
             human_review_reasons.append(
@@ -199,7 +213,7 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
             "HUMAN_REVIEW" if requires_human_review
             else "ELIGIBLE_FOR_AUTOMATED_PROCESSING"
         )
-        if active_policy:
+        if active_policy and not policy_changed_during_intake:
             state["policy_version_id"] = active_policy.id
             state["policy_version"] = active_policy.version_code
         state["audit_actions"] = state.get("audit_actions", [])
