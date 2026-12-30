@@ -220,3 +220,86 @@ def activate_policy_version(
         "version_code": draft.version_code,
         "previous_policy_version_id": previous.id if previous else None,
     }
+
+
+class UpdatePolicyCategoryRequest(BaseModel):
+    category: str | None = Field(default=None, min_length=1, max_length=150)
+    subcategory: str | None = Field(default=None, min_length=1, max_length=200)
+    responsible_department_id: int | None = Field(default=None, gt=0)
+    responsible_department: str | None = Field(default=None, min_length=1, max_length=150)
+    default_assignee: str | None = Field(default=None, max_length=200)
+    sla_days: int | None = Field(default=None, gt=0)
+    sensitive: bool | None = None
+    identity_hiding: bool | None = None
+    default_priority: str | None = Field(default=None, pattern="^(low|medium|high|urgent|critical)$")
+    auto_resolution_allowed: bool | None = None
+    policy_note: str | None = None
+
+
+@router.patch("/{policy_version_id}/categories/{category_code}")
+def update_policy_category(
+    policy_version_id: int,
+    category_code: str,
+    payload: UpdatePolicyCategoryRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    version = db.query(PolicyVersion).filter(
+        PolicyVersion.id == policy_version_id
+    ).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    if version.status != "draft":
+        raise HTTPException(status_code=409, detail="Only draft policy versions can be edited.")
+
+    category = db.query(PolicyVersionCategory).filter(
+        PolicyVersionCategory.policy_version_id == policy_version_id,
+        PolicyVersionCategory.category_code == category_code.strip().upper(),
+    ).with_for_update().first()
+    if not category:
+        raise HTTPException(status_code=404, detail="Category is not included in this policy version.")
+
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one policy field to update.")
+
+    if changes.get("sensitive") is True:
+        changes["auto_resolution_allowed"] = False
+    if changes.get("identity_hiding") is True:
+        changes["auto_resolution_allowed"] = False
+
+    for field, value in changes.items():
+        setattr(category, field, value)
+
+    # Privacy and safety are fail-closed even when fields are edited separately.
+    if category.sensitive or category.identity_hiding:
+        category.auto_resolution_allowed = False
+
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        action="POLICY_CATEGORY_UPDATED",
+        details={
+            "policy_version_id": policy_version_id,
+            "version_code": version.version_code,
+            "category_code": category.category_code,
+            "changed_fields": sorted(changes.keys()),
+        },
+    ))
+    db.commit()
+    db.refresh(category)
+    return {
+        "success": True,
+        "policy_version_id": policy_version_id,
+        "category_code": category.category_code,
+        "category": category.category,
+        "subcategory": category.subcategory,
+        "responsible_department_id": category.responsible_department_id,
+        "responsible_department": category.responsible_department,
+        "default_assignee": category.default_assignee,
+        "sla_days": category.sla_days,
+        "sensitive": category.sensitive,
+        "identity_hiding": category.identity_hiding,
+        "default_priority": category.default_priority,
+        "auto_resolution_allowed": category.auto_resolution_allowed,
+        "policy_note": category.policy_note,
+    }
