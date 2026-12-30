@@ -517,7 +517,7 @@ def recalculate_existing_grievance_slas(
         audit_rows = []
         for grievance in eligible:
             new_days = sla_by_category[grievance.category_code]
-            new_due_at = grievance.created_at + __import__("datetime").timedelta(days=new_days)
+            new_due_at = grievance.created_at + timedelta(days=new_days)
             if grievance.sla_days_snapshot == new_days and grievance.sla_due_at == new_due_at:
                 continue
             audit_rows.append(AuditLog(
