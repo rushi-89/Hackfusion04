@@ -575,6 +575,125 @@ def get_own_department_workload(
     }
 
 
+@router.get("/workload/officer-recommendations")
+def get_officer_workload_recommendations(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Rank eligible officers using current workload; never changes assignments."""
+    if current_user.role != "department_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only Department Admins can view officer workload recommendations.",
+        )
+
+    department_id = _department_for_admin(db, current_user)
+    department = _get_department(db, department_id)
+    now = _now()
+    due_soon_cutoff = now + timedelta(hours=48)
+
+    officers = (
+        db.query(User, Officer)
+        .join(Officer, Officer.user_id == User.id)
+        .filter(
+            User.role == "officer",
+            User.is_active.is_(True),
+            Officer.department_id == department_id,
+            Officer.activation_pending.is_(False),
+        )
+        .order_by(User.full_name.asc(), User.id.asc())
+        .all()
+    )
+
+    # Only count tasks whose policy provenance still matches the parent case.
+    tasks = (
+        db.query(GrievanceTask)
+        .join(Grievance, Grievance.id == GrievanceTask.grievance_id)
+        .filter(
+            GrievanceTask.department_id == department_id,
+            Grievance.policy_version_id == GrievanceTask.policy_version_id,
+        )
+        .all()
+    )
+
+    stats = {}
+    for user, profile in officers:
+        stats[user.id] = {
+            "officer_id": user.id,
+            "officer_name": user.full_name,
+            "designation": profile.designation,
+            "availability_status": profile.availability_status,
+            "eligible_for_assignment": profile.availability_status in {"available", "busy"},
+            "active_tasks": 0,
+            "overdue_tasks": 0,
+            "due_within_48_hours": 0,
+            "in_progress_tasks": 0,
+            "awaiting_department_tasks": 0,
+        }
+
+    unassigned_tasks = []
+    for task in tasks:
+        active = task.status not in {"completed", "cancelled"}
+        if active and task.assigned_officer_id is None:
+            unassigned_tasks.append(task)
+        row = stats.get(task.assigned_officer_id)
+        if not row or not active:
+            continue
+        row["active_tasks"] += 1
+        if task.deadline < now:
+            row["overdue_tasks"] += 1
+        elif now <= task.deadline <= due_soon_cutoff:
+            row["due_within_48_hours"] += 1
+        if task.status == "in_progress":
+            row["in_progress_tasks"] += 1
+        if task.status == "awaiting_department":
+            row["awaiting_department_tasks"] += 1
+
+    ranked = []
+    for row in stats.values():
+        # Lower active workload is the primary signal; overdue work breaks ties.
+        row["recommendation_score"] = (
+            row["active_tasks"] * 10 + row["overdue_tasks"] * 5
+            + row["due_within_48_hours"] * 2
+        )
+        row["recommendation_rank"] = None
+        if row["eligible_for_assignment"]:
+            ranked.append(row)
+
+    ranked.sort(key=lambda item: (
+        item["recommendation_score"],
+        item["active_tasks"],
+        item["overdue_tasks"],
+        item["officer_name"].lower(),
+        item["officer_id"],
+    ))
+    for rank, row in enumerate(ranked, start=1):
+        row["recommendation_rank"] = rank
+
+    return {
+        "generated_at": now,
+        "department_id": department.id,
+        "department_name": department.name,
+        "ranking_method": "Lowest workload score first: active tasks × 10 + overdue tasks × 5 + tasks due within 48 hours × 2.",
+        "eligible_officers": ranked,
+        "other_officers": [
+            row for row in stats.values() if not row["eligible_for_assignment"]
+        ],
+        "unassigned_active_tasks": [
+            {
+                "task_id": task.id,
+                "title": task.title,
+                "status": task.status,
+                "deadline": task.deadline,
+                "priority": task.priority,
+            }
+            for task in sorted(unassigned_tasks, key=lambda item: (item.deadline, item.id))[:20]
+        ],
+        "unassigned_active_count": len(unassigned_tasks),
+        "assignments_changed": False,
+    }
+
+
 @router.get("/recommendations")
 def list_multi_department_recommendations(
     db: Session = Depends(get_db),
