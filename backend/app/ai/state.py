@@ -54,6 +54,8 @@ class GrievanceState(TypedDict, total=False):
     auto_resolution_allowed: bool
     policy_category: str
     policy_note: str
+    policy_version_id: int
+    policy_version: str
 
     category_match_status: str
     category_match_details: dict
