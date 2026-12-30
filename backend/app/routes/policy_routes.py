@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+import math
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -869,8 +870,9 @@ def validate_form_field_configuration(
             if key in normalized and (
                 isinstance(normalized[key], bool)
                 or not isinstance(normalized[key], (int, float))
+                or not math.isfinite(normalized[key])
             ):
-                raise HTTPException(status_code=422, detail=f"{key} must be a number.")
+                raise HTTPException(status_code=422, detail=f"{key} must be a finite number.")
         if "min" in normalized and "max" in normalized and normalized["min"] > normalized["max"]:
             raise HTTPException(status_code=422, detail="Minimum value cannot exceed maximum value.")
     if "min_length" in normalized and "max_length" in normalized and normalized["min_length"] > normalized["max_length"]:
