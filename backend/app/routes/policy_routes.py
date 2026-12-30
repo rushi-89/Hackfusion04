@@ -266,7 +266,7 @@ def update_policy_category(
 ):
     version = db.query(PolicyVersion).filter(
         PolicyVersion.id == policy_version_id
-    ).first()
+    ).with_for_update().first()
     if not version:
         raise HTTPException(status_code=404, detail="Policy version not found.")
     if version.status != "draft":
@@ -413,7 +413,9 @@ def create_policy_form_field(
     db: Session = Depends(get_db),
     admin: User = Depends(require_policy_admin),
 ):
-    version = db.query(PolicyVersion).filter(PolicyVersion.id == policy_version_id).first()
+    version = db.query(PolicyVersion).filter(
+        PolicyVersion.id == policy_version_id
+    ).with_for_update().first()
     if not version:
         raise HTTPException(status_code=404, detail="Policy version not found.")
     if version.status != "draft":
@@ -468,7 +470,9 @@ def update_policy_form_field(
     db: Session = Depends(get_db),
     admin: User = Depends(require_policy_admin),
 ):
-    version = db.query(PolicyVersion).filter(PolicyVersion.id == policy_version_id).first()
+    version = db.query(PolicyVersion).filter(
+        PolicyVersion.id == policy_version_id
+    ).with_for_update().first()
     if not version:
         raise HTTPException(status_code=404, detail="Policy version not found.")
     if version.status != "draft":
