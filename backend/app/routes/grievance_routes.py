@@ -1,4 +1,5 @@
 import logging
+import math
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -458,8 +459,8 @@ def create_grievance(
                 if not matches_pattern:
                     raise HTTPException(status_code=422, detail=f"{field.label} has an invalid format.")
         elif field.field_type == "number":
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise HTTPException(status_code=422, detail=f"{field.label} must be a number.")
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise HTTPException(status_code=422, detail=f"{field.label} must be a valid number.")
             if "min" in config and value < config["min"]:
                 raise HTTPException(status_code=422, detail=f"{field.label} must be at least {config['min']}.")
             if "max" in config and value > config["max"]:
