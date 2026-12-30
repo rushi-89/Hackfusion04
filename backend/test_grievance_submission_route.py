@@ -49,6 +49,10 @@ class FakeQuery:
                 subcategory=self.category.subcategory,
                 sla_days=self.category.sla_days,
                 default_priority=self.category.default_priority,
+                responsible_department_id=self.category.responsible_department_id,
+                sensitive=self.category.sensitive,
+                identity_hiding=self.category.identity_hiding,
+                auto_resolution_allowed=self.category.auto_resolution_allowed,
             )
         return None
 
@@ -268,7 +272,7 @@ class GrievanceSubmissionRouteTests(unittest.TestCase):
         with (
             patch.object(grievance_routes, "civic_relevance_gate", side_effect=relevance),
             patch.object(grievance_routes, "historical_retriever") as retrieval,
-            patch.object(grievance_routes, "policy_agent", side_effect=lambda current: {**current, **state}) as policy,
+            patch.object(grievance_routes, "policy_agent", side_effect=lambda current: {**current, **state, "policy_version_id": 77, "policy_version": "POLICY-TEST"}) as policy,
             patch.object(grievance_routes, "grievance_pipeline") as pipeline,
         ):
             result = grievance_routes.create_grievance(data, db, self.citizen)
