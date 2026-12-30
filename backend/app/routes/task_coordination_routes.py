@@ -587,6 +587,16 @@ def create_grievance_task(
         ).all()
         if len(prerequisites) != len(data.dependency_task_ids):
             raise HTTPException(status_code=422, detail="Every prerequisite must belong to this grievance.")
+        if any(item.policy_version_id != grievance.policy_version_id for item in prerequisites):
+            raise HTTPException(
+                status_code=409,
+                detail="A prerequisite task has policy provenance inconsistent with its parent grievance. System Admin review is required.",
+            )
+        if any(item.status == "cancelled" for item in prerequisites):
+            raise HTTPException(
+                status_code=409,
+                detail="Cancelled tasks cannot be used as prerequisites. Select an active or completed task.",
+            )
     if current_user.role == "department_admin" and any(
         item.department_id != department.id for item in prerequisites
     ):
