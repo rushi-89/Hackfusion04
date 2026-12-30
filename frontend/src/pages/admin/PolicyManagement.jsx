@@ -33,9 +33,12 @@ function PolicyManagement() {
     const [draft, setDraft] = useState({ version_code: "", name: "", change_summary: "" });
     const [activationPreview, setActivationPreview] = useState(null);
     const [previewLoading, setPreviewLoading] = useState(false);
+    const [slaPreview, setSlaPreview] = useState(null);
+    const [slaPreviewLoading, setSlaPreviewLoading] = useState(false);
 
     const load = async (preferredId = null) => {
         setActivationPreview(null);
+        setSlaPreview(null);
         setLoading(true);
         setError("");
         try {
@@ -185,6 +188,55 @@ function PolicyManagement() {
         }
     };
 
+    const loadSlaPreview = async () => {
+        setSlaPreviewLoading(true);
+        setSlaPreview(null);
+        setError("");
+        try {
+            const response = await api.get(
+                "/api/admin/policy-versions/" + selectedId + "/sla-recalculation-preview"
+            );
+            setSlaPreview(response.data);
+        } catch (err) {
+            setError(typeof err.response?.data?.detail === "string"
+                ? err.response.data.detail
+                : JSON.stringify(err.response?.data?.detail || err.message || "Unable to generate SLA recalculation preview."));
+        } finally {
+            setSlaPreviewLoading(false);
+        }
+    };
+
+    const applySlaRecalculation = async () => {
+        if (!slaPreview || slaPreview.policy?.id !== selectedId) {
+            setError("Generate and review the SLA recalculation preview first.");
+            return;
+        }
+        const count = slaPreview.counts.actual_changes;
+        if (!count) {
+            setMessage("No existing grievance SLA changes are required.");
+            return;
+        }
+        if (!window.confirm("You are about to update SLA snapshots and deadlines for " + count + " existing open grievances using " + slaPreview.policy.version_code + ". Completed/rejected cases are excluded. Department task deadlines will not change. Continue?")) return;
+        setBusy(true);
+        setError("");
+        try {
+            const response = await api.post(
+                "/api/admin/policy-versions/" + selectedId + "/sla-recalculate",
+                { preview_fingerprint: slaPreview.preview_fingerprint, confirm: true }
+            );
+            setSlaPreview(null);
+            setMessage(response.data.message || "Existing grievance SLAs recalculated.");
+            await load(selectedId);
+        } catch (err) {
+            if (err.response?.status === 409) setSlaPreview(null);
+            setError(typeof err.response?.data?.detail === "string"
+                ? err.response.data.detail
+                : JSON.stringify(err.response?.data?.detail || err.message || "SLA recalculation failed."));
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const activate = async () => {
         if (!activationPreview || activationPreview.draft?.id !== selectedId) {
             setError("Generate and review the activation impact preview before activating this policy.");
@@ -248,6 +300,37 @@ function PolicyManagement() {
                                 </Button>
                             </div>
                             {!activationPreview && <p className="text-right text-xs text-slate-500">Review the impact preview before activation is enabled.</p>}
+                            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/40 p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-slate-900">Existing grievance SLA recalculation</h3>
+                                        <p className="mt-1 text-xs text-slate-600">Separate from policy activation. Requires a fresh preview and explicit confirmation.</p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button size="sm" variant="secondary" loading={slaPreviewLoading} onClick={loadSlaPreview} icon={FileText}>Preview SLA changes</Button>
+                                        <Button size="sm" color="danger" loading={busy} disabled={!slaPreview || slaPreview.policy?.id !== selectedId || slaPreview.counts.actual_changes === 0} onClick={applySlaRecalculation}>Apply recalculation</Button>
+                                    </div>
+                                </div>
+                                {slaPreview && <div className="mt-3 space-y-3 rounded-lg border border-rose-200 bg-white p-3">
+                                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                                        <ImpactCount label="Matched grievances" count={slaPreview.counts.matched_grievances} />
+                                        <ImpactCount label="Eligible open" count={slaPreview.counts.eligible_open_grievances} />
+                                        <ImpactCount label="Will change" count={slaPreview.counts.actual_changes} />
+                                        <ImpactCount label="Excluded terminal" count={slaPreview.counts.excluded_terminal_grievances} />
+                                    </div>
+                                    <p className="text-xs text-slate-600">{slaPreview.safety.note}</p>
+                                    <p className="text-xs font-medium text-rose-800">This changes existing grievance SLA snapshots and due dates. It does not change department task deadlines.</p>
+                                    <div className="max-h-64 space-y-2 overflow-y-auto">
+                                        {slaPreview.changes.slice(0, 100).map((change) => <div key={change.grievance_id} className="rounded-lg border border-slate-100 p-2 text-xs text-slate-700">
+                                            <p className="font-semibold">Grievance #{change.grievance_id} · {change.category_code} · {change.status}</p>
+                                            <p className="mt-1">SLA: {formatImpactValue(change.old_sla_days)} → {change.new_sla_days} days</p>
+                                            <p>Deadline: {change.old_due_at ? new Date(change.old_due_at).toLocaleString() : "Not set"} → {new Date(change.new_due_at).toLocaleString()}</p>
+                                        </div>)}
+                                        {slaPreview.changes.length > 100 && <p className="text-xs text-slate-500">Showing first 100 of {slaPreview.changes.length} changes. All eligible changes are included in the confirmation and audit.</p>}
+                                        {!slaPreview.changes.length && <p className="text-xs text-slate-500">No SLA changes are required.</p>}
+                                    </div>
+                                </div>}
+                            </div>
                             {activationPreview && <div className="space-y-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
                                 <div>
                                     <h3 className="text-sm font-semibold text-slate-900">Activation impact review</h3>
