@@ -264,10 +264,17 @@ def _task_payload(db: Session, task: GrievanceTask) -> dict:
                 "department_id": prerequisite.department_id,
                 "status": prerequisite.status,
             })
+    is_overdue = (
+        task.status not in {"completed", "cancelled"}
+        and task.deadline < _now()
+    )
+    overdue_seconds = max(0, int((_now() - task.deadline).total_seconds())) if is_overdue else 0
     return {
         "id": task.id,
         "grievance_id": task.grievance_id,
         "policy_version_id": task.policy_version_id,
+        "is_overdue": is_overdue,
+        "overdue_seconds": overdue_seconds,
         "title": task.title,
         "description": task.description,
         "department_id": task.department_id,
