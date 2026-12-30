@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.audit_log import AuditLog
-from app.models.policy_version import PolicyVersion, PolicyVersionCategory
+from app.models.policy_version import PolicyVersion, PolicyVersionCategory, PolicyFormField
 from app.models.role_profiles import SystemAdmin
 from app.models.user import User
 
@@ -303,3 +303,168 @@ def update_policy_category(
         "auto_resolution_allowed": category.auto_resolution_allowed,
         "policy_note": category.policy_note,
     }
+
+
+class PolicyFormFieldRequest(BaseModel):
+    category_code: str | None = Field(default=None, max_length=20)
+    field_key: str = Field(min_length=2, max_length=80, pattern=r"^[a-z][a-z0-9_]*$")
+    label: str = Field(min_length=1, max_length=160)
+    field_type: str = Field(pattern="^(text|textarea|number|date|select|multiselect|checkbox|file)$")
+    placeholder: str | None = Field(default=None, max_length=255)
+    helper_text: str | None = None
+    is_required: bool = False
+    validation_config: dict | None = None
+    options: list | None = None
+    display_order: int = Field(default=0, ge=0)
+    is_active: bool = True
+
+
+def serialize_form_field(item: PolicyFormField) -> dict:
+    return {
+        "id": item.id,
+        "policy_version_id": item.policy_version_id,
+        "category_code": item.category_code,
+        "field_key": item.field_key,
+        "label": item.label,
+        "field_type": item.field_type,
+        "placeholder": item.placeholder,
+        "helper_text": item.helper_text,
+        "is_required": item.is_required,
+        "validation_config": item.validation_config,
+        "options": item.options,
+        "display_order": item.display_order,
+        "is_active": item.is_active,
+    }
+
+
+@router.get("/form-fields/active")
+def get_active_policy_form_fields(
+    category_code: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    active = db.query(PolicyVersion).filter(PolicyVersion.status == "active").first()
+    if not active:
+        raise HTTPException(status_code=503, detail="No active policy version is configured.")
+    query = db.query(PolicyFormField).filter(
+        PolicyFormField.policy_version_id == active.id,
+        PolicyFormField.is_active.is_(True),
+    )
+    if category_code:
+        query = query.filter(
+            (PolicyFormField.category_code.is_(None))
+            | (PolicyFormField.category_code == category_code.strip().upper())
+        )
+    else:
+        query = query.filter(PolicyFormField.category_code.is_(None))
+    fields = query.order_by(PolicyFormField.display_order, PolicyFormField.id).all()
+    return {
+        "policy_version_id": active.id,
+        "version_code": active.version_code,
+        "fields": [serialize_form_field(item) for item in fields],
+    }
+
+
+@router.get("/{policy_version_id}/form-fields")
+def list_policy_form_fields(
+    policy_version_id: int,
+    category_code: str | None = None,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    version = db.query(PolicyVersion).filter(PolicyVersion.id == policy_version_id).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    query = db.query(PolicyFormField).filter(PolicyFormField.policy_version_id == version.id)
+    if category_code:
+        query = query.filter(
+            (PolicyFormField.category_code.is_(None))
+            | (PolicyFormField.category_code == category_code.strip().upper())
+        )
+    return [serialize_form_field(item) for item in query.order_by(
+        PolicyFormField.display_order, PolicyFormField.id
+    ).all()]
+
+
+@router.post("/{policy_version_id}/form-fields", status_code=201)
+def create_policy_form_field(
+    policy_version_id: int,
+    payload: PolicyFormFieldRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    version = db.query(PolicyVersion).filter(PolicyVersion.id == policy_version_id).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    if version.status != "draft":
+        raise HTTPException(status_code=409, detail="Only draft policy versions can be edited.")
+    if payload.field_type in {"select", "multiselect"} and not payload.options:
+        raise HTTPException(status_code=422, detail="Select fields must define at least one option.")
+    if payload.category_code:
+        category = db.query(PolicyVersionCategory.id).filter(
+            PolicyVersionCategory.policy_version_id == version.id,
+            PolicyVersionCategory.category_code == payload.category_code.strip().upper(),
+        ).first()
+        if not category:
+            raise HTTPException(status_code=422, detail="Category does not belong to this policy version.")
+    field = PolicyFormField(
+        policy_version_id=version.id,
+        **{**payload.model_dump(), "category_code": payload.category_code.strip().upper() if payload.category_code else None},
+    )
+    db.add(field)
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        action="POLICY_FORM_FIELD_CREATED",
+        details={"policy_version_id": version.id, "field_key": payload.field_key, "category_code": payload.category_code},
+    ))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A field with this key already exists in the selected policy scope.")
+    db.refresh(field)
+    return serialize_form_field(field)
+
+
+@router.patch("/{policy_version_id}/form-fields/{field_id}")
+def update_policy_form_field(
+    policy_version_id: int,
+    field_id: int,
+    payload: PolicyFormFieldRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    version = db.query(PolicyVersion).filter(PolicyVersion.id == policy_version_id).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    if version.status != "draft":
+        raise HTTPException(status_code=409, detail="Only draft policy versions can be edited.")
+    field = db.query(PolicyFormField).filter(
+        PolicyFormField.id == field_id,
+        PolicyFormField.policy_version_id == version.id,
+    ).with_for_update().first()
+    if not field:
+        raise HTTPException(status_code=404, detail="Form field not found.")
+    values = payload.model_dump()
+    values["category_code"] = values["category_code"].strip().upper() if values["category_code"] else None
+    if values["field_type"] in {"select", "multiselect"} and not values["options"]:
+        raise HTTPException(status_code=422, detail="Select fields must define at least one option.")
+    if values["category_code"] and not db.query(PolicyVersionCategory.id).filter(
+        PolicyVersionCategory.policy_version_id == version.id,
+        PolicyVersionCategory.category_code == values["category_code"],
+    ).first():
+        raise HTTPException(status_code=422, detail="Category does not belong to this policy version.")
+    for key, value in values.items():
+        setattr(field, key, value)
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        action="POLICY_FORM_FIELD_UPDATED",
+        details={"policy_version_id": version.id, "field_id": field.id, "field_key": field.field_key},
+    ))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="The updated field conflicts with another field.")
+    db.refresh(field)
+    return serialize_form_field(field)
