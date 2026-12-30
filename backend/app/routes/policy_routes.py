@@ -449,8 +449,8 @@ def preview_sla_recalculation(
                 "new_sla_days": new_days,
                 "old_due_at": row.sla_due_at.isoformat() if row.sla_due_at else None,
                 "new_due_at": new_due_at.isoformat(),
-                "old_policy_version_id": row.policy_version_id,
-                "new_policy_version_id": target.id,
+                "original_policy_version_id": row.policy_version_id,
+                "sla_policy_version_id": target.id,
             })
     return {
         "policy": {"id": target.id, "version_code": target.version_code, "name": target.name},
@@ -525,10 +525,9 @@ def recalculate_existing_grievance_slas(
                 actor_user_id=admin.id,
                 action="GRIEVANCE_SLA_RECALCULATED",
                 details={
-                    "policy_version_id": target.id,
-                    "policy_version_code": target.version_code,
-                    "old_policy_version_id": grievance.policy_version_id,
-                    "new_policy_version_id": target.id,
+                    "sla_policy_version_id": target.id,
+                    "sla_policy_version_code": target.version_code,
+                    "original_policy_version_id": grievance.policy_version_id,
                     "old_sla_days": grievance.sla_days_snapshot,
                     "new_sla_days": new_days,
                     "old_sla_due_at": grievance.sla_due_at.isoformat() if grievance.sla_due_at else None,
@@ -536,9 +535,10 @@ def recalculate_existing_grievance_slas(
                     "reason": "Explicit System Admin SLA recalculation",
                 },
             ))
+            # Keep submission-time policy provenance immutable. This operation
+            # recalculates only the SLA snapshot using the selected policy.
             grievance.sla_days_snapshot = new_days
             grievance.sla_due_at = new_due_at
-            grievance.policy_version_id = target.id
             changed += 1
 
         if audit_rows:
