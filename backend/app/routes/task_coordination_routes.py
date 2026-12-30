@@ -910,6 +910,23 @@ def transfer_department_task(
     elif current_user.role != "system_admin":
         raise HTTPException(status_code=403, detail="Only a system admin or the current department admin can transfer this task.")
 
+    grievance = db.query(Grievance).filter(
+        Grievance.id == task.grievance_id
+    ).first()
+    if not grievance:
+        raise HTTPException(status_code=404, detail="Parent grievance not found.")
+
+    # Cross-department transfers of protected cases require central oversight.
+    # The System Admin remains able to coordinate the transfer when necessary.
+    if (
+        current_user.role == "department_admin"
+        and (grievance.is_sensitive or grievance.identity_hiding)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only a System Admin can transfer tasks belonging to sensitive or identity-protected grievances.",
+        )
+
     if task.status in {"completed", "cancelled"}:
         raise HTTPException(status_code=409, detail="Completed or cancelled tasks cannot be transferred.")
     if task.status == "awaiting_department":
