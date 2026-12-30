@@ -692,6 +692,11 @@ def add_task_dependency(
         raise HTTPException(status_code=422, detail="Dependencies must belong to the same parent grievance.")
     if task.status not in {"ready", "blocked"} or task.progress_revision > 0:
         raise HTTPException(status_code=409, detail="Dependencies cannot be changed after work has started.")
+    if prerequisite.status == "cancelled":
+        raise HTTPException(
+            status_code=409,
+            detail="A cancelled task cannot be used as a prerequisite. Select an active or completed task.",
+        )
     if task.is_transfer_locked:
         raise HTTPException(status_code=423, detail="This task is transfer-locked pending senior review.")
     existing = db.query(TaskDependency).filter(
@@ -992,7 +997,13 @@ def transfer_department_task(
     db.flush()
     task.department_id = destination.id
     task.assigned_officer_id = None
-    task.status = "blocked" if not _dependencies_complete(db, task.id) else "ready"
+    dependencies_complete = _dependencies_complete(db, task.id)
+    # A transfer changes ownership, not the department's prior rework decision.
+    task.status = (
+        "blocked" if not dependencies_complete
+        else "rework_required" if task.status == "rework_required"
+        else "ready"
+    )
 
     transfer_path = [
         {
@@ -1168,7 +1179,13 @@ def decide_task_escalation(
     task.is_transfer_locked = False
     task.transfer_locked_at = None
     task.transfer_locked_reason = None
-    task.status = "blocked" if not _dependencies_complete(db, task.id) else "ready"
+    dependencies_complete = _dependencies_complete(db, task.id)
+    # Keep an outstanding rework decision visible after senior ownership review.
+    task.status = (
+        "blocked" if not dependencies_complete
+        else "rework_required" if task.status == "rework_required"
+        else "ready"
+    )
 
     escalation.status = "resolved"
     escalation.final_department_id = final_department.id
