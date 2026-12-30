@@ -831,7 +831,7 @@ def validate_form_field_configuration(
     options: list | None,
 ) -> tuple[dict | None, list | None]:
     """Validate the supported, type-specific citizen form constraints."""
-    config = validation_config or {}
+    config = {} if validation_config is None else validation_config
     if not isinstance(config, dict):
         raise HTTPException(status_code=422, detail="Validation rules must be a JSON object.")
 
