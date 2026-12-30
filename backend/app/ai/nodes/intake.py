@@ -5,7 +5,7 @@ from app.ai.provider_manager import generate_intake_result
 from app.ai.state import GrievanceState
 from app.database import SessionLocal
 from app.security.untrusted_input import untrusted_json
-from app.models.grievance_category import GrievanceCategory
+from app.models.policy_version import PolicyVersion, PolicyVersionCategory
 
 
 def _parse_json_response(response_text: str) -> dict:
@@ -100,9 +100,15 @@ def intake_agent(state: GrievanceState) -> GrievanceState:
 
     db = SessionLocal()
     try:
-        categories = db.query(GrievanceCategory).order_by(
-            GrievanceCategory.category_code
-        ).all()
+        active_policy = db.query(PolicyVersion).filter(
+            PolicyVersion.status == "active"
+        ).first()
+        if not active_policy:
+            raise RuntimeError("No active policy version is available for intake classification.")
+
+        categories = db.query(PolicyVersionCategory).filter(
+            PolicyVersionCategory.policy_version_id == active_policy.id
+        ).order_by(PolicyVersionCategory.category_code).all()
         category_catalog = [
             {
                 "category_code": category.category_code,
@@ -112,6 +118,8 @@ def intake_agent(state: GrievanceState) -> GrievanceState:
             }
             for category in categories
         ]
+        state["policy_version_id"] = active_policy.id
+        state["policy_version"] = active_policy.version_code
     except Exception as exc:
         state.setdefault("errors", []).append(
             f"Unable to load the official grievance category list: {exc}"
@@ -124,7 +132,7 @@ def intake_agent(state: GrievanceState) -> GrievanceState:
 
     if not category_catalog:
         state.setdefault("errors", []).append(
-            "The official grievance category master is empty."
+            "The active policy version contains no category rules."
         )
         state["ai_category"] = ""
         state["category_match_status"] = "error"
