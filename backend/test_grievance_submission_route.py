@@ -29,12 +29,25 @@ class FakeQuery:
     def order_by(self, *_args, **_kwargs):
         return self
 
+    def with_for_update(self, *_args, **_kwargs):
+        return self
+
     def limit(self, *_args, **_kwargs):
         return self
 
     def first(self):
         if self.model is GrievanceCategory:
             return self.category
+        if self.model is grievance_routes.PolicyVersion:
+            return SimpleNamespace(id=77, version_code="POLICY-TEST", status="active")
+        if self.model is grievance_routes.PolicyVersionCategory:
+            if self.category is None:
+                return None
+            return SimpleNamespace(
+                category_code=self.category.category_code,
+                category=self.category.category,
+                subcategory=self.category.subcategory,
+            )
         return None
 
     def all(self):
