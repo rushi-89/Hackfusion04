@@ -911,7 +911,7 @@ def validate_form_field_configuration(
                 status_code=422,
                 detail="Pattern uses unsupported grouping, alternation, or backreference syntax.",
             )
-        if re.search(r"(?:\\*|\\+|\\?|\\{\\d+(?:,\\d*)?\\}){2}", pattern):
+        if re.search(r"(?:[*+?]|\{\d+(?:,\d*)?\}){2}", pattern):
             raise HTTPException(status_code=422, detail="Nested or repeated quantifiers are not supported.")
         try:
             re.compile(pattern)
