@@ -193,6 +193,7 @@ async def upload_grievance_attachment(
     latitude: float | None = Form(default=None),
     longitude: float | None = Form(default=None),
     location_accuracy_m: float | None = Form(default=None),
+    for_review: bool = Form(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -200,6 +201,17 @@ async def upload_grievance_attachment(
     grievance = _get_grievance(db, grievance_id)
     if current_user.role != "citizen" or grievance.citizen_id != current_user.id:
         raise HTTPException(status_code=403, detail="Only the grievance owner can upload citizen evidence.")
+    if for_review:
+        if grievance.status != "pending_review":
+            raise HTTPException(status_code=409, detail="This grievance is no longer waiting for human review.")
+        latest_request = next(
+            (event for event in reversed(grievance.review_history or [])
+             if isinstance(event, dict) and event.get("action") == "information_requested"),
+            None,
+        )
+        request_metadata = latest_request.get("metadata") if latest_request and isinstance(latest_request.get("metadata"), dict) else {}
+        if not request_metadata.get("require_photo") or request_metadata.get("response"):
+            raise HTTPException(status_code=409, detail="There is no open photo request for this grievance.")
     if file.content_type not in ALLOWED_PHOTO_TYPES:
         raise HTTPException(status_code=415, detail="Only JPG, PNG and WEBP images are accepted.")
     data = await file.read(MAX_PHOTO_BYTES + 1)
@@ -208,8 +220,8 @@ async def upload_grievance_attachment(
     if not _matches_image_signature(file.content_type, data):
         raise HTTPException(status_code=415, detail="The uploaded file is not a valid supported image.")
     count = db.query(GrievanceAttachment.id).filter(GrievanceAttachment.grievance_id == grievance_id).count()
-    if count >= 3:
-        raise HTTPException(status_code=409, detail="A maximum of 3 citizen photos is allowed.")
+    if count >= (5 if for_review else 3):
+        raise HTTPException(status_code=409, detail="The citizen photo limit has been reached for this grievance.")
     if (latitude is None) != (longitude is None):
         raise HTTPException(status_code=422, detail="Latitude and longitude must be provided together.")
     if latitude is not None and (not -90 <= latitude <= 90 or not -180 <= longitude <= 180):
