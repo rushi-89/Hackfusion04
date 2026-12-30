@@ -204,7 +204,7 @@ function DepartmentTaskCard({
 
                     <div className="space-y-2">
                         <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                            <ArrowRightLeft size={16} className="text-sage" /> Transfer ownership
+                            <ArrowRightLeft size={16} className="text-sage" /> Transfer this task only
                         </div>
                         <select
                             value={transferDepartment || ""}
@@ -291,6 +291,7 @@ function DepartmentTaskCard({
 function DepartmentTaskWorkspace() {
     const { user } = useAuth();
     const isDepartmentAdmin = user?.role === "department_admin";
+    const isSystemAdmin = user?.role === "system_admin";
 
     const [tasks, setTasks] = useState([]);
     const [officers, setOfficers] = useState([]);
@@ -300,6 +301,9 @@ function DepartmentTaskWorkspace() {
     const [assignedOfficer, setAssignedOfficer] = useState({});
     const [transferDepartment, setTransferDepartment] = useState({});
     const [transferReason, setTransferReason] = useState({});
+    const [grievanceTransferId, setGrievanceTransferId] = useState("");
+    const [grievanceTransferDepartment, setGrievanceTransferDepartment] = useState("");
+    const [grievanceTransferReason, setGrievanceTransferReason] = useState("");
     const [progressNotes, setProgressNotes] = useState({});
     const [completionNotes, setCompletionNotes] = useState({});
     const [reviewNotes, setReviewNotes] = useState({});
@@ -319,6 +323,8 @@ function DepartmentTaskWorkspace() {
                     api.get("/api/departments/"),
                     api.get("/api/coordination/escalations"),
                 );
+            } else if (isSystemAdmin) {
+                requests.push(api.get("/api/departments/"));
             }
             const responses = await Promise.all(requests);
             setTasks(responses[0].data || []);
@@ -326,13 +332,15 @@ function DepartmentTaskWorkspace() {
                 setOfficers(responses[1].data || []);
                 setDepartments(responses[2].data || []);
                 setEscalations(responses[3].data || []);
+            } else if (isSystemAdmin) {
+                setDepartments(responses[1].data || []);
             }
         } catch (err) {
             setError(getErrorMessage(err));
         } finally {
             setLoading(false);
         }
-    }, [isDepartmentAdmin]);
+    }, [isDepartmentAdmin, isSystemAdmin]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -377,6 +385,32 @@ function DepartmentTaskWorkspace() {
             setMessage(response.data.handoff_loop_detected
                 ? `Task #${task.id} was transferred and locked for senior ownership review.`
                 : `Task #${task.id} transferred successfully.`);
+            await load();
+        } catch (err) {
+            setError(getErrorMessage(err));
+        } finally {
+            setBusyId(null);
+        }
+    };
+
+    const transferGrievance = async () => {
+        const grievanceId = Number(grievanceTransferId);
+        const destinationId = Number(grievanceTransferDepartment);
+        const reason = grievanceTransferReason.trim();
+        if (!grievanceId || !destinationId || reason.length < 10) return;
+
+        setBusyId("grievance-transfer");
+        setError("");
+        setMessage("");
+        try {
+            const response = await api.post(
+                `/api/coordination/grievances/${grievanceId}/transfer`,
+                { to_department_id: destinationId, reason },
+            );
+            setMessage(response.data.message || `Grievance #${grievanceId} transferred successfully.`);
+            setGrievanceTransferId("");
+            setGrievanceTransferDepartment("");
+            setGrievanceTransferReason("");
             await load();
         } catch (err) {
             setError(getErrorMessage(err));
@@ -490,6 +524,64 @@ function DepartmentTaskWorkspace() {
                 <Notice tone="warn" title="Ownership escalations require attention">
                     {escalations.length} open escalation(s) involve your department. The task remains with its current operational owner until a system administrator records the final decision.
                 </Notice>
+            )}
+
+            {(isDepartmentAdmin || isSystemAdmin) && (
+                <Card>
+                    <div className="space-y-3">
+                        <div>
+                            <h2 className="text-base font-bold text-slate-900">Transfer an entire grievance</h2>
+                            <p className="mt-1 text-sm text-slate-500">
+                                Changes the parent grievance's department owner. Existing linked departmental tasks keep their individual department owners.
+                            </p>
+                        </div>
+                        <div className="grid gap-3 md:grid-cols-3">
+                            <label className="block text-xs font-semibold text-slate-700">
+                                Grievance ID
+                                <input
+                                    type="number"
+                                    min="1"
+                                    value={grievanceTransferId}
+                                    onChange={(event) => setGrievanceTransferId(event.target.value)}
+                                    placeholder="Enter grievance ID"
+                                    className="mt-1 w-full rounded-lg border border-beige bg-white px-3 py-2 text-sm font-normal"
+                                />
+                            </label>
+                            <label className="block text-xs font-semibold text-slate-700">
+                                Destination department
+                                <select
+                                    value={grievanceTransferDepartment}
+                                    onChange={(event) => setGrievanceTransferDepartment(event.target.value)}
+                                    className="mt-1 w-full rounded-lg border border-beige bg-white px-3 py-2 text-sm font-normal"
+                                >
+                                    <option value="">Choose destination department</option>
+                                    {departments.map((department) => (
+                                        <option key={department.id} value={department.id}>{department.name}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label className="block text-xs font-semibold text-slate-700">
+                                Transfer reason
+                                <input
+                                    value={grievanceTransferReason}
+                                    onChange={(event) => setGrievanceTransferReason(event.target.value)}
+                                    maxLength={2000}
+                                    placeholder="Reason (minimum 10 characters)"
+                                    className="mt-1 w-full rounded-lg border border-beige bg-white px-3 py-2 text-sm font-normal"
+                                />
+                            </label>
+                        </div>
+                        <Button
+                            size="sm"
+                            icon={ArrowRightLeft}
+                            disabled={!Number(grievanceTransferId) || !Number(grievanceTransferDepartment) || grievanceTransferReason.trim().length < 10 || busyId === "grievance-transfer"}
+                            loading={busyId === "grievance-transfer"}
+                            onClick={transferGrievance}
+                        >
+                            Transfer entire grievance
+                        </Button>
+                    </div>
+                </Card>
             )}
 
             {loading && !tasks.length ? (
