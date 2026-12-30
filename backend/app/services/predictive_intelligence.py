@@ -485,9 +485,15 @@ def build_priority_escalation_dashboard(risk_cases):
         risk_cases,
         key=lambda item: (
             PRIORITY_RANK.get(item.get("predicted_priority"), 0),
-            {"system_admin_review": 5, "immediate": 4, "same_day": 3, "watch": 2, "routine": 1}.get(
-                item.get("escalation_level"), 0
-            ),
+            {
+                "system_admin_review": 6,
+                "immediate": 5,
+                "critical_6h": 4,
+                "urgent_12h": 3,
+                "same_day": 2,
+                "watch": 1,
+                "routine": 0,
+            }.get(item.get("escalation_level"), 0),
             int(item.get("risk_score") or 0),
         ),
         reverse=True,
@@ -509,6 +515,8 @@ def build_priority_escalation_dashboard(risk_cases):
                 if item.get("predicted_priority") in {"high", "critical"}
             ),
             "immediate_escalations": levels.count("immediate"),
+            "critical_6h_escalations": levels.count("critical_6h"),
+            "urgent_12h_escalations": levels.count("urgent_12h"),
             "system_admin_reviews": levels.count("system_admin_review"),
             "same_day_reviews": levels.count("same_day"),
             "watch_list_cases": levels.count("watch"),
