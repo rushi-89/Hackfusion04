@@ -352,6 +352,7 @@ function GuidedGrievanceWizard({
     const [policyFieldValues, setPolicyFieldValues] = useState({});
     const [policyFieldsLoading, setPolicyFieldsLoading] = useState(false);
     const [policyFieldsError, setPolicyFieldsError] = useState("");
+    const [policyFieldsReloadKey, setPolicyFieldsReloadKey] = useState(0);
     const [urgency, setUrgency] = useState("medium");
     const [aiDraft, setAiDraft] = useState(null);
     const [gateNotice, setGateNotice] = useState(null);
@@ -395,7 +396,7 @@ function GuidedGrievanceWizard({
             if (!cancelled) setPolicyFieldsLoading(false);
         });
         return () => { cancelled = true; };
-    }, [selectedCategoryCode]);
+    }, [selectedCategoryCode, policyFieldsReloadKey]);
 
 
     useEffect(() => {
@@ -627,6 +628,11 @@ function GuidedGrievanceWizard({
                 return false;
             }
             setAiDraft(response.data);
+            // Load category-specific policy questions for the AI suggestion too;
+            // citizens may leave the category selector on automatic selection.
+            if (!selectedCategoryCode && response.data.category_code) {
+                setSelectedCategoryCode(response.data.category_code);
+            }
             if (response.data.urgency) setUrgency(response.data.urgency);
             return true;
         } catch (error) {
@@ -660,6 +666,14 @@ function GuidedGrievanceWizard({
             if (!isValidCivicIssue) return;
         }
         if (step === 4) {
+            if (policyFieldsLoading) {
+                setFormError("Please wait while the required policy questions load.");
+                return;
+            }
+            if (policyFieldsError) {
+                setFormError("Policy questions could not be loaded. Please retry before continuing.");
+                return;
+            }
             for (const field of policyFields) {
                 const value = policyFieldValues[field.field_key];
                 if (field.is_required && (value === undefined || value === "" || (Array.isArray(value) && value.length === 0))) {
@@ -1049,7 +1063,12 @@ function GuidedGrievanceWizard({
                         </SectionField>
 
                         {policyFieldsLoading && <p className="text-xs text-slate-500">Loading additional questions for this category…</p>}
-                        {policyFieldsError && <Notice tone="warn">{policyFieldsError}</Notice>}
+                        {policyFieldsError && (
+                            <Notice tone="warn">
+                                {policyFieldsError}
+                                <button type="button" onClick={() => setPolicyFieldsReloadKey((value) => value + 1)} className="ml-2 font-semibold underline">Retry</button>
+                            </Notice>
+                        )}
                         {!policyFieldsLoading && policyFields.map((field) => {
                             const value = policyFieldValues[field.field_key] ?? (field.field_type === "checkbox" ? false : field.field_type === "multiselect" ? [] : "");
                             const update = (next) => setPolicyFieldValues((current) => ({ ...current, [field.field_key]: next }));
