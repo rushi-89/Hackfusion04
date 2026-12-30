@@ -114,6 +114,7 @@ function HumanReviewCentre() {
     const [notes, setNotes] = useState({});
     const [overrideReasons, setOverrideReasons] = useState({});
     const [informationRequests, setInformationRequests] = useState({});
+    const [photoRequirements, setPhotoRequirements] = useState({});
     const [filter, setFilter] = useState("all");
     const [sortBy, setSortBy] = useState("priority");
     const [loading, setLoading] = useState(true);
@@ -218,9 +219,10 @@ function HumanReviewCentre() {
         setError("");
         setMessage("");
         try {
-            const response = await api.post(`/api/admin/grievances/${item.id}/request-information`, { note });
+            const response = await api.post(`/api/admin/grievances/${item.id}/request-information`, { note, require_photo: Boolean(photoRequirements[item.id]) });
             setMessage(response.data.message || "Information request sent to the citizen.");
             update(setInformationRequests, item.id, "");
+            update(setPhotoRequirements, item.id, false);
             await load();
         } catch (err) {
             setError(getErrorMessage(err));
@@ -613,6 +615,10 @@ function HumanReviewCentre() {
                                                     maxLength={2000}
                                                     placeholder="Ask a specific question, for example: Please share a nearby landmark and when the water discolouration was first noticed."
                                                 />
+                                                <label className="mt-3 flex items-start gap-2 text-xs font-medium text-blue-900">
+                                                    <input type="checkbox" checked={Boolean(photoRequirements[item.id])} onChange={(event) => update(setPhotoRequirements, item.id, event.target.checked)} className="mt-0.5 rounded border-blue-300" />
+                                                    Require the citizen to upload a photo
+                                                </label>
                                                 <div className="mt-2 flex justify-end">
                                                     <button
                                                         type="button"
