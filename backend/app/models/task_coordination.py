@@ -43,6 +43,14 @@ class GrievanceTask(Base):
         nullable=False,
         index=True,
     )
+    # Immutable provenance pointer to the policy version attached to the
+    # parent grievance when this task was created. Nullable for legacy cases.
+    policy_version_id = Column(
+        Integer,
+        ForeignKey("policy_versions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=True)
 
