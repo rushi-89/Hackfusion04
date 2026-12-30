@@ -261,6 +261,7 @@ function CitizenGrievanceDetailView({ grievance }) {
         if (!reviewPhoto) return;
         const formData = new FormData();
         formData.append("file", reviewPhoto);
+        formData.append("for_review", "true");
         setUploadingReviewPhoto(true);
         setReviewInformationError("");
         try {
