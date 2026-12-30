@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -20,7 +20,7 @@ from app.models.grievance import Grievance
 from app.models.user import User
 from app.models.role_profiles import DepartmentAdmin, Officer, SystemAdmin
 from app.models.grievance_category import GrievanceCategory
-from app.models.policy_version import PolicyFormField
+from app.models.policy_version import PolicyFormField, PolicyVersion
 from app.models.incident import Incident
 from app.models.workflow import GrievanceSupporter, Notification
 from app.models.grievance_attachment import GrievanceAttachment
@@ -392,51 +392,119 @@ def create_grievance(
     if not category:
         category_code = None
 
-    # Validate dynamic citizen fields against the exact active policy snapshot.
+    # Lock and validate against one active policy snapshot for this submission.
+    # The lock prevents policy activation from switching the active version while
+    # this request validates and persists its form data.
+    active_policy = db.query(PolicyVersion).filter(
+        PolicyVersion.status == "active"
+    ).with_for_update().first()
+    if not active_policy:
+        raise HTTPException(status_code=503, detail="Active policy configuration is unavailable.")
+
     custom_form_data = grievance_data.custom_form_data or {}
-    policy_version_id = state.get("policy_version_id")
-    if custom_form_data or policy_version_id:
-        if not policy_version_id:
-            raise HTTPException(status_code=503, detail="Active policy configuration is unavailable.")
-        form_fields = db.query(PolicyFormField).filter(
-            PolicyFormField.policy_version_id == policy_version_id,
-            PolicyFormField.is_active.is_(True),
-            (PolicyFormField.category_code.is_(None))
-            | (PolicyFormField.category_code == category_code),
-        ).all()
-        allowed_keys = {field.field_key for field in form_fields}
-        unknown_keys = sorted(set(custom_form_data) - allowed_keys)
-        if unknown_keys:
+    if not isinstance(custom_form_data, dict):
+        raise HTTPException(status_code=422, detail="Submitted policy form data must be an object.")
+
+    policy_version_id = active_policy.id
+    if state.get("policy_version_id") not in (None, policy_version_id):
+        raise HTTPException(
+            status_code=409,
+            detail="The policy changed while this grievance was being prepared. Please review and submit it again.",
+        )
+
+    form_fields = db.query(PolicyFormField).filter(
+        PolicyFormField.policy_version_id == policy_version_id,
+        PolicyFormField.is_active.is_(True),
+        (PolicyFormField.category_code.is_(None))
+        | (PolicyFormField.category_code == category_code),
+    ).order_by(PolicyFormField.display_order, PolicyFormField.id).all()
+
+    allowed_keys = {field.field_key for field in form_fields}
+    unknown_keys = sorted(set(custom_form_data) - allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Some submitted form fields are not part of the active policy.",
+                "field_keys": unknown_keys,
+            },
+        )
+
+    for field in form_fields:
+        present = field.field_key in custom_form_data
+        value = custom_form_data.get(field.field_key)
+        is_empty = value is None or (isinstance(value, str) and not value.strip()) or value == []
+        if field.is_required and (not present or is_empty):
+            raise HTTPException(status_code=422, detail=f"{field.label} is required.")
+        if not present or is_empty:
+            continue
+
+        config = field.validation_config or {}
+        if not isinstance(config, dict):
+            raise HTTPException(status_code=503, detail="The active policy contains an invalid form configuration.")
+
+        if field.field_type in {"text", "textarea"}:
+            if not isinstance(value, str):
+                raise HTTPException(status_code=422, detail=f"{field.label} must be text.")
+            if "min_length" in config and len(value) < config["min_length"]:
+                raise HTTPException(status_code=422, detail=f"{field.label} must contain at least {config['min_length']} characters.")
+            if "max_length" in config and len(value) > config["max_length"]:
+                raise HTTPException(status_code=422, detail=f"{field.label} must contain no more than {config['max_length']} characters.")
+            if field.field_type == "text" and config.get("pattern"):
+                try:
+                    matches_pattern = re.fullmatch(config["pattern"], value) is not None
+                except (TypeError, re.error):
+                    raise HTTPException(status_code=503, detail="The active policy contains an invalid form configuration.")
+                if not matches_pattern:
+                    raise HTTPException(status_code=422, detail=f"{field.label} has an invalid format.")
+        elif field.field_type == "number":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise HTTPException(status_code=422, detail=f"{field.label} must be a number.")
+            if "min" in config and value < config["min"]:
+                raise HTTPException(status_code=422, detail=f"{field.label} must be at least {config['min']}.")
+            if "max" in config and value > config["max"]:
+                raise HTTPException(status_code=422, detail=f"{field.label} must be no more than {config['max']}.")
+        elif field.field_type == "date":
+            if not isinstance(value, str):
+                raise HTTPException(status_code=422, detail=f"{field.label} must be a valid date.")
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"{field.label} must use a valid YYYY-MM-DD date.")
+        elif field.field_type == "select":
+            if not isinstance(value, str):
+                raise HTTPException(status_code=422, detail=f"{field.label} has an invalid selection.")
+            options = field.options or []
+            option_values = {
+                str(option.get("value")) if isinstance(option, dict) else str(option)
+                for option in options
+            }
+            if value not in option_values:
+                raise HTTPException(status_code=422, detail=f"{field.label} contains an invalid option.")
+        elif field.field_type == "multiselect":
+            if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+                raise HTTPException(status_code=422, detail=f"{field.label} must contain a list of selections.")
+            if len(value) != len(set(value)):
+                raise HTTPException(status_code=422, detail=f"{field.label} contains duplicate selections.")
+            options = field.options or []
+            option_values = {
+                str(option.get("value")) if isinstance(option, dict) else str(option)
+                for option in options
+            }
+            if any(item not in option_values for item in value):
+                raise HTTPException(status_code=422, detail=f"{field.label} contains an invalid option.")
+        elif field.field_type == "checkbox":
+            if not isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"{field.label} must be checked or unchecked.")
+        elif field.field_type == "file":
+            # Citizen evidence photos use the separate authenticated attachment
+            # endpoint. No trustworthy file metadata is part of this JSON payload.
             raise HTTPException(
                 status_code=422,
-                detail={"message": "Some submitted form fields are not part of the active policy.", "field_keys": unknown_keys},
+                detail=f"{field.label} file upload is not supported in this form yet. Please use the grievance evidence upload.",
             )
-        for field in form_fields:
-            value = custom_form_data.get(field.field_key)
-            if field.is_required and (value is None or value == "" or value == []):
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{field.label} is required.",
-                )
-            if value is None or value == "":
-                continue
-            if field.field_type == "number" and (isinstance(value, bool) or not isinstance(value, (int, float))):
-                raise HTTPException(status_code=422, detail=f"{field.label} must be a number.")
-            if field.field_type in {"text", "textarea", "date", "select"} and not isinstance(value, str):
-                raise HTTPException(status_code=422, detail=f"{field.label} has an invalid value.")
-            if field.field_type == "checkbox" and not isinstance(value, bool):
-                raise HTTPException(status_code=422, detail=f"{field.label} must be checked or unchecked.")
-            if field.field_type == "multiselect" and not isinstance(value, list):
-                raise HTTPException(status_code=422, detail=f"{field.label} must contain a list of selections.")
-            if field.field_type in {"select", "multiselect"}:
-                options = field.options or []
-                option_values = {
-                    str(option.get("value")) if isinstance(option, dict) else str(option)
-                    for option in options
-                }
-                selected_values = value if isinstance(value, list) else [value]
-                if any(str(selected) not in option_values for selected in selected_values):
-                    raise HTTPException(status_code=422, detail=f"{field.label} contains an invalid option.")
+        else:
+            raise HTTPException(status_code=503, detail="The active policy contains an unsupported form field.")
 
     # Persist the trace reference with the existing AI review record; this adds
     # no database migration and does not expose it in citizen-facing responses.
