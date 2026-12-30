@@ -5,6 +5,8 @@ its independent departmental work items without creating extra Resolution rows.
 """
 
 from datetime import datetime, timedelta, timezone
+import hmac
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -1247,18 +1249,7 @@ def get_department_task_history(
     }
 
 
-@router.post("/escalations/scan-overdue")
-def scan_overdue_department_tasks(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Create one durable deadline-breach escalation per overdue task."""
-    if current_user.role != "system_admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Only system administrators can run the overdue-task escalation scan.",
-        )
-
+def _scan_overdue_department_tasks(db: Session, actor: User | None):
     now = _now()
     overdue_ids = [
         task_id
@@ -1310,7 +1301,7 @@ def scan_overdue_department_tasks(
         db.add(escalation)
         db.flush()
         created_ids.append(escalation.id)
-        _audit(db, task, current_user, "task_deadline_escalated", {
+        _audit(db, task, actor, "task_deadline_escalated", {
             "escalation_id": escalation.id,
             "deadline": task.deadline.isoformat(),
             "overdue_seconds": overdue_seconds,
@@ -1324,6 +1315,37 @@ def scan_overdue_department_tasks(
         "existing_escalations_reused": len(existing_ids),
         "created_escalation_ids": created_ids,
     }
+
+
+
+@router.post("/escalations/scan-overdue")
+def scan_overdue_department_tasks(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Create one durable deadline-breach escalation per overdue task."""
+    if current_user.role != "system_admin":
+        raise HTTPException(status_code=403, detail="Only system administrators can run the overdue-task escalation scan.")
+    return _scan_overdue_department_tasks(db, actor=current_user)
+
+
+@router.post("/api/internal/coordination/scan-overdue")
+def run_scheduled_overdue_task_scan(
+    db: Session = Depends(get_db),
+    job_key: str | None = Header(default=None, alias="X-Task-Escalation-Key"),
+):
+    """Secret-protected entry point for an external scheduled job."""
+    expected_key = os.getenv("TASK_ESCALATION_JOB_SECRET", "").strip()
+    if not expected_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Task escalation scheduler is not configured on this backend.",
+        )
+    if not job_key or not hmac.compare_digest(job_key, expected_key):
+        raise HTTPException(status_code=401, detail="Invalid scheduler credential.")
+
+    # Reuse the same idempotent scan logic and audit as the manual System Admin action.
+    return _scan_overdue_department_tasks(db, actor=None)
 
 
 @router.get("/escalations")
