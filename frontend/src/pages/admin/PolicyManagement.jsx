@@ -201,6 +201,7 @@ function PolicyManagement() {
             setMessage("Policy version activated successfully.");
             await load(selectedId);
         } catch (err) {
+            if (err.response?.status === 409) setActivationPreview(null);
             setError(typeof err.response?.data?.detail === "string" ? err.response.data.detail : JSON.stringify(err.response?.data?.detail || err.message));
         } finally { setBusy(false); }
     };
