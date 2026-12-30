@@ -443,16 +443,6 @@ function PolicyManagement() {
                                             </label>
                                         </>
                                     )}
-                                    {fieldDraft.field_type === "file" && (
-                                        <>
-                                            <label className="text-xs text-slate-600">Maximum file size (MB)
-                                                <input type="number" min="0" value={fieldDraft.validation_config?.max_size_mb ?? ""} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, max_size_mb: e.target.value === "" ? undefined : Number(e.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
-                                            </label>
-                                            <label className="text-xs text-slate-600">Allowed extensions (comma-separated)
-                                                <input value={(fieldDraft.validation_config?.allowed_extensions || []).join(", ")} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, allowed_extensions: e.target.value.split(",").map((value) => value.trim().replace(/^\\./, "").toLowerCase()).filter(Boolean) } })} placeholder="jpg, png, pdf" className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
-                                            </label>
-                                        </>
-                                    )}
                                     <label className="text-xs text-slate-600">Display order
                                         <input type="number" min="0" value={fieldDraft.display_order} onChange={(e) => setFieldDraft({ ...fieldDraft, display_order: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
                                     </label>
