@@ -386,6 +386,8 @@ def validate_form_field_configuration(
         "checkbox": set(),
         "file": {"max_size_mb", "allowed_extensions"},
     }
+    if field_type not in allowed_by_type:
+        raise HTTPException(status_code=422, detail="Unsupported policy form field type.")
     allowed = allowed_by_type[field_type]
     unknown = sorted(set(config) - allowed)
     if unknown:
