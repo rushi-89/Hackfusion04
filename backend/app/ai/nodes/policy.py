@@ -1,6 +1,6 @@
 from app.ai.state import GrievanceState
 from app.database import SessionLocal
-from app.models.grievance_category import GrievanceCategory
+from app.models.policy_version import PolicyVersion, PolicyVersionCategory
 
 
 # These terms identify complaints that need additional human scrutiny.
@@ -64,13 +64,26 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
         requires_human_review = False
         human_review_reasons = []
 
+        active_policy = db.query(PolicyVersion).filter(
+            PolicyVersion.status == "active"
+        ).first()
         category = None
-        if category_code:
-            category = db.query(GrievanceCategory).filter(
-                GrievanceCategory.category_code == category_code
+        if active_policy and category_code:
+            category = db.query(PolicyVersionCategory).filter(
+                PolicyVersionCategory.policy_version_id == active_policy.id,
+                PolicyVersionCategory.category_code == category_code,
             ).first()
 
-        if not category:
+        if not active_policy:
+            policy_flags.append("ACTIVE_POLICY_UNAVAILABLE")
+            requires_human_review = True
+            human_review_reasons.append(
+                "No active policy version is available; policy verification failed closed."
+            )
+            state["is_sensitive"] = True
+            state["identity_hiding"] = True
+            state["auto_resolution_allowed"] = False
+        elif not category:
             policy_flags.append("CATEGORY_NOT_VERIFIED")
             requires_human_review = True
             human_review_reasons.append(
@@ -80,6 +93,8 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
             state["identity_hiding"] = True
             state["auto_resolution_allowed"] = False
         else:
+            state["policy_version_id"] = active_policy.id
+            state["policy_version"] = active_policy.version_code
             state["sla_days"] = category.sla_days
             state["recommended_department_id"] = category.responsible_department_id
             state["is_sensitive"] = bool(category.sensitive)
@@ -183,7 +198,9 @@ def policy_agent(state: GrievanceState) -> GrievanceState:
             "HUMAN_REVIEW" if requires_human_review
             else "ELIGIBLE_FOR_AUTOMATED_PROCESSING"
         )
-        state["policy_version"] = "category-master-v1"
+        if active_policy:
+            state["policy_version_id"] = active_policy.id
+            state["policy_version"] = active_policy.version_code
         state["audit_actions"] = state.get("audit_actions", [])
         state["audit_actions"].append({
             "agent": "Policy Guard",
