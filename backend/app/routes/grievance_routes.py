@@ -414,7 +414,8 @@ def create_grievance(
         "multi_department_ai_provider": state.get("multi_department_ai_provider", ""),
         "auto_resolution_allowed": bool(state.get("auto_resolution_allowed", False)),
         "policy_decision": state.get("policy_decision", "HUMAN_REVIEW"),
-        "policy_version": state.get("policy_version", "category-master-v1"),
+        "policy_version": state.get("policy_version", "unavailable"),
+        "policy_version_id": state.get("policy_version_id"),
         "confidence_threshold": 0.55,
         "similar_grievances": state.get("similar_grievances", [])[:5],
         "historical_evidence_summary": state.get("historical_evidence_summary", ""),
@@ -424,12 +425,13 @@ def create_grievance(
         "audit_actions": state.get("audit_actions", []),
     }
     submitted_at = datetime.now(timezone.utc)
-    sla_days_snapshot = int(category.sla_days) if category else None
+    sla_days_snapshot = int(state.get("sla_days")) if category and state.get("sla_days") else (int(category.sla_days) if category else None)
     new_grievance = Grievance(
         citizen_id=current_user.id,
         title=grievance_data.title.strip(),
         description=grievance_data.description.strip(),
         category_code=category_code,
+        policy_version_id=state.get("policy_version_id"),
         location=grievance_data.location.strip(),
         latitude=grievance_data.latitude,
         longitude=grievance_data.longitude,
@@ -437,7 +439,7 @@ def create_grievance(
         created_at=submitted_at,
         sla_days_snapshot=sla_days_snapshot,
         sla_due_at=(submitted_at + timedelta(days=sla_days_snapshot)) if sla_days_snapshot else None,
-        department_id=category.responsible_department_id if category and not requires_review else None,
+        department_id=(state.get("recommended_department_id") or category.responsible_department_id) if category and not requires_review else None,
         is_sensitive=bool(state.get("is_sensitive", False)),
         requires_human_review=requires_review,
         identity_hiding=bool(state.get("identity_hiding", False)),
