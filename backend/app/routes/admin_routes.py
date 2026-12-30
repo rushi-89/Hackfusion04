@@ -584,12 +584,16 @@ def request_grievance_information(
     note = payload.note.strip()
     if len(note) < 10:
         raise HTTPException(status_code=422, detail="Explain what information the citizen needs to provide.")
+    photo_required = bool(payload.require_photo) or any(
+        term in note.casefold()
+        for term in ("photo", "image", "picture", "photograph", "फोटो", "छायाचित्र")
+    )
     now = datetime.now(timezone.utc)
     _append_review_history(
         grievance,
         system_admin,
         "information_requested",
-        {"request_note": note, "requested_at": now.isoformat(), "require_photo": bool(payload.require_photo)},
+        {"request_note": note, "requested_at": now.isoformat(), "require_photo": photo_required},
     )
     grievance.review_stage = "awaiting_citizen"
     db.add(Notification(
@@ -599,7 +603,7 @@ def request_grievance_information(
         title="Additional information needed for your grievance",
         message=(
             f"System Admin needs more information for grievance #{grievance.id}: "
-            f"{note} " + ("A photo is also required. " if payload.require_photo else "") + "Open the grievance details page to submit your response."
+            f"{note} " + ("A photo is also required. " if photo_required else "") + "Open the grievance details page to submit your response."
         )[:1000],
     ))
     db.commit()
