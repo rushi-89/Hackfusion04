@@ -320,9 +320,17 @@ def preview_policy_activation(
             })
 
     from app.models.grievance import Grievance
-    affected_grievance_count = db.query(Grievance.id).filter(
+    active_policy_grievances = db.query(Grievance).filter(
         Grievance.policy_version_id == active.id
+    )
+    affected_grievance_count = active_policy_grievances.count()
+    grievances_with_sla_snapshot = active_policy_grievances.filter(
+        Grievance.sla_days_snapshot.isnot(None)
     ).count()
+    grievances_with_due_date = active_policy_grievances.filter(
+        Grievance.sla_due_at.isnot(None)
+    ).count()
+    grievances_without_sla_snapshot = affected_grievance_count - grievances_with_sla_snapshot
 
     return {
         "draft": {"id": draft.id, "version_code": draft.version_code, "name": draft.name},
@@ -340,6 +348,12 @@ def preview_policy_activation(
         },
         "existing_grievances": {
             "count_using_current_policy": affected_grievance_count,
+            "sla_snapshot": {
+                "with_sla_days_snapshot": grievances_with_sla_snapshot,
+                "with_sla_due_date": grievances_with_due_date,
+                "without_sla_snapshot": grievances_without_sla_snapshot,
+                "behavior": "Activation does not recalculate or overwrite existing grievance SLA snapshots or due dates. Any future recalculation must be a separate, explicitly authorized and audited operation.",
+            },
             "behavior": "Existing grievances retain their stored policy_version_id and form snapshot; activating this draft affects new submissions only.",
         },
         "activation_effect": "No data is changed by this preview. Activation switches the active policy for new submissions; historical grievances remain linked to their original policy version.",
