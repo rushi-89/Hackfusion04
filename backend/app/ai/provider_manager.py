@@ -10,6 +10,7 @@ from google.genai import types
 from groq import Groq
 
 from app.services.observability import observe_step, safe_update
+from app.security.untrusted_input import UNTRUSTED_INPUT_SYSTEM_INSTRUCTION
 
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,7 @@ def generate_intake_result(
                             response_mime_type="application/json",
                             response_schema=gemini_response_schema,
                             max_output_tokens=max_output_tokens,
+                            system_instruction=UNTRUSTED_INPUT_SYSTEM_INSTRUCTION,
                         ),
                     ),
                     operation_name="generate_intake_result",
@@ -151,9 +153,10 @@ def generate_intake_result(
                     {
                         "role": "system",
                         "content": (
-                            "You are the GrievSathi multilingual grievance intake "
-                            "assistant. Return only a JSON object matching the "
-                            "provided schema. Do not include Markdown or extra text."
+                            UNTRUSTED_INPUT_SYSTEM_INSTRUCTION
+                            + chr(10) + chr(10) + "You are the GrievSathi multilingual grievance intake assistant. "
+                            + "Return only a JSON object matching the provided schema. "
+                            + "Do not include Markdown or extra text."
                         ),
                     },
                     {"role": "user", "content": prompt},
