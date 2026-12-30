@@ -33,6 +33,8 @@ class Grievance(Base):
     department_id = Column(Integer, ForeignKey("departments.id"), nullable=True)
     assigned_officer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     ai_review_data = Column(JSON, nullable=True)
+    # Citizen-provided values for versioned, policy-defined form fields.
+    custom_form_data = Column(JSON, nullable=False, default=dict, server_default="{}")
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime(timezone=True), nullable=True)
     review_note = Column(Text, nullable=True)
