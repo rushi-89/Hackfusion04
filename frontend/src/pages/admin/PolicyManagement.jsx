@@ -194,7 +194,9 @@ function PolicyManagement() {
         setBusy(true);
         setError("");
         try {
-            await api.post("/api/admin/policy-versions/" + selectedId + "/activate");
+            await api.post("/api/admin/policy-versions/" + selectedId + "/activate", {
+                preview_fingerprint: activationPreview.preview_fingerprint,
+            });
             setActivationPreview(null);
             setMessage("Policy version activated successfully.");
             await load(selectedId);
