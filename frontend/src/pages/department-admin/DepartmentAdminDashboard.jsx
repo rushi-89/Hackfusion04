@@ -29,10 +29,11 @@ function DepartmentAdminDashboard() {
         setLoading(true);
         setError("");
         try {
-            const [grievanceResponse, officerResponse, incidentResponse] = await Promise.all([
+            const [grievanceResponse, officerResponse, incidentResponse, workloadResponse] = await Promise.all([
                 api.get("/api/grievances/"),
                 api.get("/api/workflow/officers"),
                 api.get("/api/incidents/"),
+                api.get("/api/coordination/workload/department"),
             ]);
             const rows = grievanceResponse.data || [];
             setSummary({
@@ -41,6 +42,7 @@ function DepartmentAdminDashboard() {
                 approvals: rows.filter((g) => g.status === "awaiting_department").length,
                 officers: (officerResponse.data || []).length,
                 incidents: (incidentResponse.data || []).length,
+                workload: workloadResponse.data || null,
             });
         } catch (err) {
             setError(getErrorMessage(err));
@@ -74,6 +76,65 @@ function DepartmentAdminDashboard() {
                     <StatCard title={t("Pending approvals")} value={summary.approvals} detail={t("Completion reviews required")} icon={CheckCircle2} tone="amber" />
                     <StatCard title={t("Department officers")} value={summary.officers} detail={t("Registered officers")} icon={Users} />
                 </div>
+            )}
+
+            {summary?.workload && (
+                <section className="space-y-4">
+                    <div>
+                        <h2 className="text-lg font-semibold text-slate-800">{t("Department task workload")}</h2>
+                        <p className="mt-1 text-sm text-slate-500">{summary.workload.department_name} · {t("Live departmental task and officer allocation overview")}</p>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        <StatCard title={t("Active tasks")} value={summary.workload.totals?.active_tasks ?? 0} detail={t("Currently open")} icon={GitBranch} />
+                        <StatCard title={t("Overdue tasks")} value={summary.workload.totals?.overdue_tasks ?? 0} detail={t("Past their deadline")} icon={AlertTriangle} tone="amber" />
+                        <StatCard title={t("Due within 48 hours")} value={summary.workload.totals?.due_within_48_hours ?? 0} detail={t("Approaching deadline")} icon={Clock3} tone="amber" />
+                        <StatCard title={t("Blocked tasks")} value={summary.workload.totals?.blocked_tasks ?? 0} detail={t("Waiting for prerequisites")} icon={GitBranch} />
+                        <StatCard title={t("Unassigned tasks")} value={summary.workload.totals?.unassigned_active_tasks ?? 0} detail={t("Need officer allocation")} icon={Users} />
+                        <StatCard title={t("Awaiting approval")} value={summary.workload.totals?.awaiting_department_approval ?? 0} detail={t("Officer completion submitted")} icon={CheckCircle2} />
+                    </div>
+                    <div className="grid gap-4 lg:grid-cols-2">
+                        <Card title={t("Officer task allocation")} subtitle={t("Active and completed task counts by officer.")}>
+                            {summary.workload.officer_workload?.length ? (
+                                <div className="space-y-3">
+                                    {summary.workload.officer_workload.map((officer) => (
+                                        <div key={officer.officer_id ?? "unassigned"} className="rounded-xl border border-beige p-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <p className="text-sm font-semibold text-slate-800">{officer.officer_name}</p>
+                                                <span className="text-xs text-slate-500">{officer.total_tasks} {t("total tasks")}</span>
+                                            </div>
+                                            <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
+                                                <div className="rounded-lg bg-slate-50 p-2"><strong className="block text-lg text-slate-900">{officer.active_tasks}</strong>{t("Active")}</div>
+                                                <div className="rounded-lg bg-red-50 p-2"><strong className="block text-lg text-red-700">{officer.overdue_tasks}</strong>{t("Overdue")}</div>
+                                                <div className="rounded-lg bg-emerald-50 p-2"><strong className="block text-lg text-emerald-700">{officer.completed_tasks}</strong>{t("Completed")}</div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : <p className="py-4 text-sm text-slate-500">{t("No departmental task allocation records yet.")}</p>}
+                        </Card>
+                        <Card title={t("Tasks needing attention")} subtitle={t("Prioritised operational follow-up for your department.")}>
+                            {summary.workload.attention_tasks?.length ? (
+                                <ul className="divide-y divide-beige">
+                                    {summary.workload.attention_tasks.slice(0, 8).map((task) => (
+                                        <li key={task.task_id} className="py-3">
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-semibold text-slate-800">#{task.task_id} · {task.title}</p>
+                                                    <p className="mt-1 text-xs text-slate-500">{t("Grievance")} #{task.grievance_id} · {task.assigned_officer_name || t("Unassigned")}</p>
+                                                </div>
+                                                <span className={\`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold \${task.attention_reason === "overdue" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}\`}>{task.attention_reason.replaceAll("_", " ")}</span>
+                                            </div>
+                                            <p className="mt-1 text-[11px] text-slate-500">{t("Deadline")}: {task.deadline ? new Date(task.deadline).toLocaleString() : "—"}</p>
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : <p className="py-4 text-sm text-slate-500">{t("No tasks currently require special attention.")}</p>}
+                            <div className="mt-3 flex justify-end">
+                                <Button to="/department-admin/tasks" size="sm" variant="secondary">{t("Open task workspace")}</Button>
+                            </div>
+                        </Card>
+                    </div>
+                </section>
             )}
 
             <section>
