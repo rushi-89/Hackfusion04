@@ -213,6 +213,31 @@ def activate_policy_version(
             detail={"message": "Policy is missing category rules from the official category master.", "category_codes": missing},
         )
 
+    form_fields = db.query(PolicyFormField).filter(
+        PolicyFormField.policy_version_id == draft.id,
+        PolicyFormField.is_active.is_(True),
+    ).all()
+    category_codes = {item.category_code for item in category_rows}
+    for item in form_fields:
+        if item.category_code and item.category_code not in category_codes:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Active form field '{item.field_key}' references a category missing from this policy.",
+            )
+        try:
+            validate_form_field_configuration(
+                item.field_type, item.validation_config, item.options
+            )
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Policy contains an invalid active form field.",
+                    "field_key": item.field_key,
+                    "reason": exc.detail,
+                },
+            )
+
     now = datetime.now(timezone.utc)
     previous = db.query(PolicyVersion).filter(
         PolicyVersion.status == "active"
@@ -231,6 +256,7 @@ def activate_policy_version(
             "version_code": draft.version_code,
             "previous_policy_version_id": previous.id if previous else None,
             "category_count": len(category_rows),
+            "active_form_field_count": len(form_fields),
             "activated_at": now.isoformat(),
         },
     ))
