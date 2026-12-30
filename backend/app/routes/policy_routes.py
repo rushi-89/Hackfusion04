@@ -749,6 +749,25 @@ def update_policy_category(
     if not changes:
         raise HTTPException(status_code=422, detail="Provide at least one policy field to update.")
 
+    # These snapshot columns are non-nullable. PATCH must not turn an
+    # omitted field into an explicit NULL that fails later at database commit.
+    required_values = {
+        "category", "subcategory", "responsible_department_id",
+        "responsible_department", "sla_days", "default_priority",
+    }
+    null_required = sorted(
+        field for field in required_values
+        if field in changes and changes[field] is None
+    )
+    if null_required:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "These policy fields cannot be cleared.",
+                "fields": null_required,
+            },
+        )
+
     if changes.get("sensitive") is True:
         changes["auto_resolution_allowed"] = False
     if changes.get("identity_hiding") is True:
