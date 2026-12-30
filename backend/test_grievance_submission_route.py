@@ -123,7 +123,12 @@ class GrievanceSubmissionRouteTests(unittest.TestCase):
             data.category_code = "C003"
 
         def pipeline(_state):
-            return dict(state)
+            result = dict(state)
+            # The production AI pipeline returns the active policy snapshot
+            # alongside its category decision.
+            result.setdefault("policy_version_id", 77)
+            result.setdefault("policy_version", "POLICY-TEST")
+            return result
 
         def retrieve(current_state, db=None):
             current_state["historical_retrieval_status"] = retrieval_status
@@ -261,7 +266,7 @@ class GrievanceSubmissionRouteTests(unittest.TestCase):
         with (
             patch.object(grievance_routes, "civic_relevance_gate", side_effect=relevance),
             patch.object(grievance_routes, "historical_retriever") as retrieval,
-            patch.object(grievance_routes, "policy_agent", side_effect=lambda current: dict(state)) as policy,
+            patch.object(grievance_routes, "policy_agent", side_effect=lambda current: dict(current)) as policy,
             patch.object(grievance_routes, "grievance_pipeline") as pipeline,
         ):
             result = grievance_routes.create_grievance(data, db, self.citizen)
