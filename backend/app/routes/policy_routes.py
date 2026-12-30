@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+import hashlib
+import json
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -181,6 +183,56 @@ def create_policy_draft(
         raise
 
 
+class ActivatePolicyVersionRequest(BaseModel):
+    preview_fingerprint: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+
+
+def build_policy_activation_fingerprint(db: Session, active_id: int, draft_id: int) -> str:
+    """Hash every policy field that can affect the activation impact preview."""
+    category_attributes = (
+        "category_code", "category", "subcategory", "responsible_department_id",
+        "responsible_department", "default_assignee", "sla_days", "sensitive",
+        "identity_hiding", "default_priority", "auto_resolution_allowed", "policy_note",
+    )
+    field_attributes = (
+        "category_code", "field_key", "label", "field_type", "placeholder",
+        "helper_text", "is_required", "validation_config", "options",
+        "display_order", "is_active",
+    )
+
+    def snapshot(model, version_id, attributes, order_by):
+        rows = db.query(model).filter(
+            model.policy_version_id == version_id
+        ).order_by(*order_by).all()
+        return [
+            {attribute: getattr(row, attribute) for attribute in attributes}
+            for row in rows
+        ]
+
+    payload = {
+        "active_policy_id": active_id,
+        "draft_policy_id": draft_id,
+        "active_categories": snapshot(
+            PolicyVersionCategory, active_id, category_attributes,
+            (PolicyVersionCategory.category_code, PolicyVersionCategory.id),
+        ),
+        "draft_categories": snapshot(
+            PolicyVersionCategory, draft_id, category_attributes,
+            (PolicyVersionCategory.category_code, PolicyVersionCategory.id),
+        ),
+        "active_form_fields": snapshot(
+            PolicyFormField, active_id, field_attributes,
+            (PolicyFormField.category_code, PolicyFormField.field_key, PolicyFormField.id),
+        ),
+        "draft_form_fields": snapshot(
+            PolicyFormField, draft_id, field_attributes,
+            (PolicyFormField.category_code, PolicyFormField.field_key, PolicyFormField.id),
+        ),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 @router.get("/{policy_version_id}/activation-preview")
 def preview_policy_activation(
     policy_version_id: int,
@@ -274,6 +326,7 @@ def preview_policy_activation(
 
     return {
         "draft": {"id": draft.id, "version_code": draft.version_code, "name": draft.name},
+        "preview_fingerprint": build_policy_activation_fingerprint(db, active.id, draft.id),
         "current_active": {"id": active.id, "version_code": active.version_code, "name": active.name},
         "category_changes": {
             "added": added_categories,
@@ -296,6 +349,7 @@ def preview_policy_activation(
 @router.post("/{policy_version_id}/activate")
 def activate_policy_version(
     policy_version_id: int,
+    payload: ActivatePolicyVersionRequest,
     db: Session = Depends(get_db),
     admin: User = Depends(require_policy_admin),
 ):
@@ -306,6 +360,19 @@ def activate_policy_version(
         raise HTTPException(status_code=404, detail="Policy version not found.")
     if draft.status != "draft":
         raise HTTPException(status_code=409, detail="Only a draft policy version can be activated.")
+
+    previous = db.query(PolicyVersion).filter(
+        PolicyVersion.status == "active"
+    ).with_for_update().first()
+    if not previous:
+        raise HTTPException(status_code=503, detail="No active policy version is available.")
+
+    current_fingerprint = build_policy_activation_fingerprint(db, previous.id, draft.id)
+    if current_fingerprint != payload.preview_fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail="Policy changed after the impact preview was generated. Generate a new preview and review it before activation.",
+        )
 
     category_rows = db.query(PolicyVersionCategory).filter(
         PolicyVersionCategory.policy_version_id == draft.id
@@ -388,11 +455,7 @@ def activate_policy_version(
             )
 
     now = datetime.now(timezone.utc)
-    previous = db.query(PolicyVersion).filter(
-        PolicyVersion.status == "active"
-    ).with_for_update().first()
-    if previous:
-        previous.status = "archived"
+    previous.status = "archived"
 
     draft.status = "active"
     draft.activated_by_user_id = admin.id
