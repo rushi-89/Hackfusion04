@@ -20,6 +20,7 @@ from app.models.grievance import Grievance
 from app.models.user import User
 from app.models.role_profiles import DepartmentAdmin, Officer, SystemAdmin
 from app.models.grievance_category import GrievanceCategory
+from app.models.policy_version import PolicyFormField
 from app.models.incident import Incident
 from app.models.workflow import GrievanceSupporter, Notification
 from app.services.incident_clustering import cluster_grievance
@@ -389,6 +390,52 @@ def create_grievance(
     if not category:
         category_code = None
 
+    # Validate dynamic citizen fields against the exact active policy snapshot.
+    custom_form_data = grievance_data.custom_form_data or {}
+    policy_version_id = state.get("policy_version_id")
+    if custom_form_data or policy_version_id:
+        if not policy_version_id:
+            raise HTTPException(status_code=503, detail="Active policy configuration is unavailable.")
+        form_fields = db.query(PolicyFormField).filter(
+            PolicyFormField.policy_version_id == policy_version_id,
+            PolicyFormField.is_active.is_(True),
+            (PolicyFormField.category_code.is_(None))
+            | (PolicyFormField.category_code == category_code),
+        ).all()
+        allowed_keys = {field.field_key for field in form_fields}
+        unknown_keys = sorted(set(custom_form_data) - allowed_keys)
+        if unknown_keys:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "Some submitted form fields are not part of the active policy.", "field_keys": unknown_keys},
+            )
+        for field in form_fields:
+            value = custom_form_data.get(field.field_key)
+            if field.is_required and (value is None or value == "" or value == []):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{field.label} is required.",
+                )
+            if value is None or value == "":
+                continue
+            if field.field_type == "number" and (isinstance(value, bool) or not isinstance(value, (int, float))):
+                raise HTTPException(status_code=422, detail=f"{field.label} must be a number.")
+            if field.field_type in {"text", "textarea", "date", "select"} and not isinstance(value, str):
+                raise HTTPException(status_code=422, detail=f"{field.label} has an invalid value.")
+            if field.field_type == "checkbox" and not isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"{field.label} must be checked or unchecked.")
+            if field.field_type == "multiselect" and not isinstance(value, list):
+                raise HTTPException(status_code=422, detail=f"{field.label} must contain a list of selections.")
+            if field.field_type in {"select", "multiselect"}:
+                options = field.options or []
+                option_values = {
+                    str(option.get("value")) if isinstance(option, dict) else str(option)
+                    for option in options
+                }
+                selected_values = value if isinstance(value, list) else [value]
+                if any(str(selected) not in option_values for selected in selected_values):
+                    raise HTTPException(status_code=422, detail=f"{field.label} contains an invalid option.")
+
     # Persist the trace reference with the existing AI review record; this adds
     # no database migration and does not expose it in citizen-facing responses.
     trace_context = current_trace_context()
@@ -432,6 +479,7 @@ def create_grievance(
         description=grievance_data.description.strip(),
         category_code=category_code,
         policy_version_id=state.get("policy_version_id"),
+        custom_form_data=custom_form_data,
         location=grievance_data.location.strip(),
         latitude=grievance_data.latitude,
         longitude=grievance_data.longitude,
