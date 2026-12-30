@@ -30,6 +30,7 @@ from app.models.task_coordination import (
 )
 from app.models.user import User
 from app.models.workflow import Notification, Resolution
+from app.models.policy_version import PolicyVersion, PolicyVersionCategory, PolicyFormField
 from app.routes.task_coordination_routes import router as task_coordination_router
 
 
@@ -54,6 +55,9 @@ TEST_TABLES = [
     Notification.__table__,
     AuditLog.__table__,
     Resolution.__table__,
+    PolicyVersion.__table__,
+    PolicyVersionCategory.__table__,
+    PolicyFormField.__table__,
 ]
 
 
