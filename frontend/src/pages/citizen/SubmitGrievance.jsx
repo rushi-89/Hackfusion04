@@ -52,6 +52,7 @@ function SubmitGrievance() {
                 longitude: payload.gpsLocation?.longitude ?? null,
                 category_code: payload.category_code || null,
                 urgency: payload.urgency || "medium",
+                custom_form_data: payload.custom_form_data || {},
             });
             const grievance = response.data;
             let uploadedCount = 0;
