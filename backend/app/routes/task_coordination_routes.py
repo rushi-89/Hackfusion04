@@ -121,7 +121,11 @@ def _audit(
         grievance_id=task.grievance_id,
         actor_user_id=actor.id if actor else None,
         action=action,
-        details=details,
+        details={
+            **(details or {}),
+            # Keep the policy snapshot attached to the task in every lifecycle audit event.
+            "policy_version_id": task.policy_version_id,
+        },
     ))
 
 
