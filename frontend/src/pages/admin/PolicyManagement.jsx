@@ -230,7 +230,7 @@ function PolicyManagement() {
                                         </select>
                                     </label>
                                     <label className="text-xs text-slate-600">Field type
-                                        <select value={fieldDraft.field_type} onChange={(e) => setFieldDraft({ ...fieldDraft, field_type: e.target.value, options: [] })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                                        <select value={fieldDraft.field_type} onChange={(e) => setFieldDraft({ ...fieldDraft, field_type: e.target.value, options: [], validation_config: {} })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
                                             {["text", "textarea", "number", "date", "select", "multiselect", "checkbox", "file"].map((type) => <option key={type} value={type}>{type}</option>)}
                                         </select>
                                     </label>
@@ -244,6 +244,41 @@ function PolicyManagement() {
                                         <label className="text-xs text-slate-600 sm:col-span-2">Options (one per line)
                                             <textarea required rows={3} value={(fieldDraft.options || []).join("\n")} onChange={(e) => setFieldDraft({ ...fieldDraft, options: e.target.value.split("\n").map((value) => value.trim()).filter(Boolean) })} placeholder={"Road\nWater\nElectricity"} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
                                         </label>
+                                    )}
+                                    {["text", "textarea"].includes(fieldDraft.field_type) && (
+                                        <>
+                                            <label className="text-xs text-slate-600">Minimum characters
+                                                <input type="number" min="0" value={fieldDraft.validation_config?.min_length ?? ""} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, min_length: e.target.value === "" ? undefined : Number(e.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                            </label>
+                                            <label className="text-xs text-slate-600">Maximum characters
+                                                <input type="number" min="0" value={fieldDraft.validation_config?.max_length ?? ""} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, max_length: e.target.value === "" ? undefined : Number(e.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                            </label>
+                                        </>
+                                    )}
+                                    {fieldDraft.field_type === "text" && (
+                                        <label className="text-xs text-slate-600 sm:col-span-2">Regular expression (optional)
+                                            <input value={fieldDraft.validation_config?.pattern || ""} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, pattern: e.target.value || undefined } })} placeholder="^[A-Za-z ]+$" className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                        </label>
+                                    )}
+                                    {fieldDraft.field_type === "number" && (
+                                        <>
+                                            <label className="text-xs text-slate-600">Minimum value
+                                                <input type="number" value={fieldDraft.validation_config?.min ?? ""} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, min: e.target.value === "" ? undefined : Number(e.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                            </label>
+                                            <label className="text-xs text-slate-600">Maximum value
+                                                <input type="number" value={fieldDraft.validation_config?.max ?? ""} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, max: e.target.value === "" ? undefined : Number(e.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                            </label>
+                                        </>
+                                    )}
+                                    {fieldDraft.field_type === "file" && (
+                                        <>
+                                            <label className="text-xs text-slate-600">Maximum file size (MB)
+                                                <input type="number" min="0" value={fieldDraft.validation_config?.max_size_mb ?? ""} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, max_size_mb: e.target.value === "" ? undefined : Number(e.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                            </label>
+                                            <label className="text-xs text-slate-600">Allowed extensions (comma-separated)
+                                                <input value={(fieldDraft.validation_config?.allowed_extensions || []).join(", ")} onChange={(e) => setFieldDraft({ ...fieldDraft, validation_config: { ...fieldDraft.validation_config, allowed_extensions: e.target.value.split(",").map((value) => value.trim().replace(/^\\./, "").toLowerCase()).filter(Boolean) } })} placeholder="jpg, png, pdf" className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+                                            </label>
+                                        </>
                                     )}
                                     <label className="text-xs text-slate-600">Display order
                                         <input type="number" min="0" value={fieldDraft.display_order} onChange={(e) => setFieldDraft({ ...fieldDraft, display_order: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
