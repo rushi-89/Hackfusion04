@@ -181,6 +181,118 @@ def create_policy_draft(
         raise
 
 
+@router.get("/{policy_version_id}/activation-preview")
+def preview_policy_activation(
+    policy_version_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_policy_admin),
+):
+    """Compare a draft with the current active policy without changing either."""
+    draft = db.query(PolicyVersion).filter(
+        PolicyVersion.id == policy_version_id
+    ).first()
+    if not draft:
+        raise HTTPException(status_code=404, detail="Policy version not found.")
+    if draft.status != "draft":
+        raise HTTPException(status_code=409, detail="Only a draft policy can be previewed for activation.")
+
+    active = db.query(PolicyVersion).filter(PolicyVersion.status == "active").first()
+    if not active:
+        raise HTTPException(status_code=503, detail="No active policy version is available for comparison.")
+
+    def category_snapshot(version_id):
+        rows = db.query(PolicyVersionCategory).filter(
+            PolicyVersionCategory.policy_version_id == version_id
+        ).all()
+        return {row.category_code: row for row in rows}
+
+    def field_snapshot(version_id):
+        rows = db.query(PolicyFormField).filter(
+            PolicyFormField.policy_version_id == version_id
+        ).all()
+        return {
+            (row.category_code or "*", row.field_key): row
+            for row in rows
+        }
+
+    old_categories = category_snapshot(active.id)
+    new_categories = category_snapshot(draft.id)
+    added_categories = sorted(set(new_categories) - set(old_categories))
+    removed_categories = sorted(set(old_categories) - set(new_categories))
+    changed_categories = []
+    category_attributes = (
+        "category", "subcategory", "responsible_department_id",
+        "responsible_department", "default_assignee", "sla_days",
+        "sensitive", "identity_hiding", "default_priority",
+        "auto_resolution_allowed", "policy_note",
+    )
+    for code in sorted(set(old_categories) & set(new_categories)):
+        before, after = old_categories[code], new_categories[code]
+        changes = {
+            key: {"from": getattr(before, key), "to": getattr(after, key)}
+            for key in category_attributes
+            if getattr(before, key) != getattr(after, key)
+        }
+        if changes:
+            changed_categories.append({"category_code": code, "changes": changes})
+
+    old_fields = field_snapshot(active.id)
+    new_fields = field_snapshot(draft.id)
+    added_fields = []
+    removed_fields = []
+    changed_fields = []
+    field_attributes = (
+        "label", "field_type", "placeholder", "helper_text",
+        "is_required", "validation_config", "options",
+        "display_order", "is_active",
+    )
+    for key in sorted(set(new_fields) - set(old_fields)):
+        row = new_fields[key]
+        added_fields.append({"category_code": row.category_code, "field_key": row.field_key, "label": row.label})
+    for key in sorted(set(old_fields) - set(new_fields)):
+        row = old_fields[key]
+        removed_fields.append({"category_code": row.category_code, "field_key": row.field_key, "label": row.label})
+    for key in sorted(set(old_fields) & set(new_fields)):
+        before, after = old_fields[key], new_fields[key]
+        changes = {
+            attr: {"from": getattr(before, attr), "to": getattr(after, attr)}
+            for attr in field_attributes
+            if getattr(before, attr) != getattr(after, attr)
+        }
+        if changes:
+            changed_fields.append({
+                "category_code": after.category_code,
+                "field_key": after.field_key,
+                "label": after.label,
+                "changes": changes,
+            })
+
+    from app.models.grievance import Grievance
+    affected_grievance_count = db.query(Grievance.id).filter(
+        Grievance.policy_version_id == active.id
+    ).count()
+
+    return {
+        "draft": {"id": draft.id, "version_code": draft.version_code, "name": draft.name},
+        "current_active": {"id": active.id, "version_code": active.version_code, "name": active.name},
+        "category_changes": {
+            "added": added_categories,
+            "removed": removed_categories,
+            "modified": changed_categories,
+        },
+        "form_field_changes": {
+            "added": added_fields,
+            "removed": removed_fields,
+            "modified": changed_fields,
+        },
+        "existing_grievances": {
+            "count_using_current_policy": affected_grievance_count,
+            "behavior": "Existing grievances retain their stored policy_version_id and form snapshot; activating this draft affects new submissions only.",
+        },
+        "activation_effect": "No data is changed by this preview. Activation switches the active policy for new submissions; historical grievances remain linked to their original policy version.",
+    }
+
+
 @router.post("/{policy_version_id}/activate")
 def activate_policy_version(
     policy_version_id: int,
