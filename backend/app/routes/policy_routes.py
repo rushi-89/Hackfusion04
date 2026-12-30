@@ -337,7 +337,7 @@ def serialize_form_field(item: PolicyFormField) -> dict:
     }
 
 
-@router.get("/form-fields/active")
+@router.get("/active-form-fields")
 def get_active_policy_form_fields(
     category_code: str | None = None,
     db: Session = Depends(get_db),
