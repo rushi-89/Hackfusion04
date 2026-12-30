@@ -31,8 +31,11 @@ function PolicyManagement() {
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
     const [draft, setDraft] = useState({ version_code: "", name: "", change_summary: "" });
+    const [activationPreview, setActivationPreview] = useState(null);
+    const [previewLoading, setPreviewLoading] = useState(false);
 
     const load = async (preferredId = null) => {
+        setActivationPreview(null);
         setLoading(true);
         setError("");
         try {
@@ -164,12 +167,35 @@ function PolicyManagement() {
         });
     };
 
+    const loadActivationPreview = async () => {
+        setPreviewLoading(true);
+        setError("");
+        setActivationPreview(null);
+        try {
+            const response = await api.get(
+                "/api/admin/policy-versions/" + selectedId + "/activation-preview"
+            );
+            setActivationPreview(response.data);
+        } catch (err) {
+            setError(typeof err.response?.data?.detail === "string"
+                ? err.response.data.detail
+                : JSON.stringify(err.response?.data?.detail || err.message || "Unable to generate activation preview."));
+        } finally {
+            setPreviewLoading(false);
+        }
+    };
+
     const activate = async () => {
-        if (!window.confirm("Activate this policy version? The current active version will be archived.")) return;
+        if (!activationPreview || activationPreview.draft?.id !== selectedId) {
+            setError("Generate and review the activation impact preview before activating this policy.");
+            return;
+        }
+        if (!window.confirm("I have reviewed the policy impact. Activate this version for new grievance submissions?")) return;
         setBusy(true);
         setError("");
         try {
             await api.post("/api/admin/policy-versions/" + selectedId + "/activate");
+            setActivationPreview(null);
             setMessage("Policy version activated successfully.");
             await load(selectedId);
         } catch (err) {
@@ -208,7 +234,61 @@ function PolicyManagement() {
                     </form>
                 </Card>
                 <Card title={selected ? selected.version_code + " · Category rules" : "Category rules"} subtitle="Only draft versions can be edited. Sensitive and identity-protected categories cannot allow automatic resolution.">
-                    {selected?.status === "draft" && <div className="mb-4 flex justify-end"><Button loading={busy} onClick={activate} icon={ShieldCheck}>Activate draft</Button></div>}
+                    {selected?.status === "draft" && (
+                        <div className="mb-5 space-y-3">
+                            <div className="flex flex-wrap justify-end gap-2">
+                                <Button variant="secondary" loading={previewLoading} onClick={loadActivationPreview} icon={FileText}>
+                                    {activationPreview ? "Refresh impact preview" : "Preview activation impact"}
+                                </Button>
+                                <Button loading={busy} disabled={!activationPreview || activationPreview.draft?.id !== selectedId} onClick={activate} icon={ShieldCheck}>
+                                    Activate draft
+                                </Button>
+                            </div>
+                            {!activationPreview && <p className="text-right text-xs text-slate-500">Review the impact preview before activation is enabled.</p>}
+                            {activationPreview && <div className="space-y-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                                <div>
+                                    <h3 className="text-sm font-semibold text-slate-900">Activation impact review</h3>
+                                    <p className="mt-1 text-xs text-slate-600">
+                                        Comparing {activationPreview.draft.version_code} with current active {activationPreview.current_active.version_code}. This preview does not change policy data.
+                                    </p>
+                                </div>
+                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    <ImpactCount label="Categories added" count={activationPreview.category_changes.added.length} />
+                                    <ImpactCount label="Categories removed" count={activationPreview.category_changes.removed.length} />
+                                    <ImpactCount label="Categories modified" count={activationPreview.category_changes.modified.length} />
+                                    <ImpactCount label="Form fields modified" count={activationPreview.form_field_changes.modified.length} />
+                                    <ImpactCount label="Form fields added" count={activationPreview.form_field_changes.added.length} />
+                                    <ImpactCount label="Form fields removed" count={activationPreview.form_field_changes.removed.length} />
+                                    <ImpactCount label="Existing grievances" count={activationPreview.existing_grievances.count_using_current_policy} />
+                                </div>
+                                {(activationPreview.category_changes.added.length > 0 || activationPreview.category_changes.removed.length > 0) && <div className="text-xs text-slate-700">
+                                    <p className="font-semibold">Category membership changes</p>
+                                    {activationPreview.category_changes.added.length > 0 && <p className="mt-1">Added: {activationPreview.category_changes.added.join(", ")}</p>}
+                                    {activationPreview.category_changes.removed.length > 0 && <p className="mt-1">Removed: {activationPreview.category_changes.removed.join(", ")}</p>}
+                                </div>}
+                                {activationPreview.category_changes.modified.length > 0 && <div>
+                                    <p className="mb-2 text-xs font-semibold text-slate-700">Modified category rules</p>
+                                    <div className="space-y-2">{activationPreview.category_changes.modified.map((item) => <div key={item.category_code} className="rounded-lg border border-amber-200 bg-white p-3">
+                                        <p className="text-xs font-semibold">{item.category_code}</p>
+                                        <div className="mt-2 grid gap-1 sm:grid-cols-2">{Object.entries(item.changes).map(([key, change]) => <p key={key} className="text-xs text-slate-600"><span className="font-medium">{key.replaceAll("_", " ")}:</span> {String(change.from ?? "—")} → {String(change.to ?? "—")}</p>)}</div>
+                                    </div>)}</div>
+                                </div>}
+                                {(activationPreview.form_field_changes.added.length > 0 || activationPreview.form_field_changes.removed.length > 0 || activationPreview.form_field_changes.modified.length > 0) && <div>
+                                    <p className="mb-2 text-xs font-semibold text-slate-700">Citizen form field changes</p>
+                                    <div className="space-y-1 text-xs text-slate-600">
+                                        {activationPreview.form_field_changes.added.map((item) => <p key={"a-" + item.category_code + item.field_key}>Added: {item.label} ({item.category_code || "Global"})</p>)}
+                                        {activationPreview.form_field_changes.removed.map((item) => <p key={"r-" + item.category_code + item.field_key}>Removed: {item.label} ({item.category_code || "Global"})</p>)}
+                                        {activationPreview.form_field_changes.modified.map((item) => <p key={"m-" + item.category_code + item.field_key}>Modified: {item.label} ({item.category_code || "Global"}) — {Object.keys(item.changes).join(", ")}</p>)}
+                                    </div>
+                                </div>}
+                                <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
+                                    <p className="font-semibold">Existing grievance protection</p>
+                                    <p className="mt-1">{activationPreview.existing_grievances.behavior}</p>
+                                    <p className="mt-2">{activationPreview.activation_effect}</p>
+                                </div>
+                            </div>}
+                        </div>
+                    )}
                     {selected && (
                         <section className="mt-6 border-t border-slate-200 pt-5">
                             <div className="mb-3">
@@ -316,6 +396,13 @@ function PolicyManagement() {
             </div>
         </div>
     );
+}
+
+function ImpactCount({ label, count }) {
+    return <div className="rounded-lg border border-slate-200 bg-white p-3">
+        <p className="text-xl font-bold text-slate-900">{count}</p>
+        <p className="mt-1 text-xs text-slate-500">{label}</p>
+    </div>;
 }
 
 function CategoryRule({ item, editable, busy, onSave }) {
