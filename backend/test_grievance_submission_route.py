@@ -100,6 +100,7 @@ class GrievanceSubmissionRouteTests(unittest.TestCase):
             longitude=None,
             category_code=None,
             urgency=None,
+            custom_form_data={},
         )
 
     def submit(self, state, *, manual=False, retrieval_status="completed"):
