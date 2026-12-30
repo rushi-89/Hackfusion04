@@ -273,7 +273,7 @@ function PolicyManagement() {
                                     <p className="mb-2 text-xs font-semibold text-slate-700">Modified category rules</p>
                                     <div className="space-y-2">{activationPreview.category_changes.modified.map((item) => <div key={item.category_code} className="rounded-lg border border-amber-200 bg-white p-3">
                                         <p className="text-xs font-semibold">{item.category_code}</p>
-                                        <div className="mt-2 grid gap-1 sm:grid-cols-2">{Object.entries(item.changes).map(([key, change]) => <p key={key} className="text-xs text-slate-600"><span className="font-medium">{key.replaceAll("_", " ")}:</span> {String(change.from ?? "—")} → {String(change.to ?? "—")}</p>)}</div>
+                                        <div className="mt-2 grid gap-1 sm:grid-cols-2">{Object.entries(item.changes).map(([key, change]) => <p key={key} className="text-xs text-slate-600"><span className="font-medium">{key.replaceAll("_", " ")}:</span> {formatImpactValue(change.from)} → {formatImpactValue(change.to)}</p>)}</div>
                                     </div>)}</div>
                                 </div>}
                                 {(activationPreview.form_field_changes.added.length > 0 || activationPreview.form_field_changes.removed.length > 0 || activationPreview.form_field_changes.modified.length > 0) && <div>
@@ -399,6 +399,13 @@ function PolicyManagement() {
             </div>
         </div>
     );
+}
+
+function formatImpactValue(value) {
+    if (value === null || value === undefined || value === "") return "—";
+    if (typeof value === "object") return JSON.stringify(value);
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    return String(value);
 }
 
 function ImpactCount({ label, count }) {
