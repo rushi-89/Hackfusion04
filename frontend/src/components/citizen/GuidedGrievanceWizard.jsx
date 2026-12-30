@@ -383,10 +383,10 @@ function GuidedGrievanceWizard({
         setPolicyFields([]);
         setPolicyFieldValues({});
         setPolicyFieldsError("");
-        if (!selectedCategoryCode) return () => { cancelled = true; };
         setPolicyFieldsLoading(true);
+        const params = selectedCategoryCode ? { category_code: selectedCategoryCode } : {};
         api.get("/api/admin/policy-versions/active-form-fields", {
-            params: { category_code: selectedCategoryCode }
+            params
         }).then((response) => {
             if (!cancelled) setPolicyFields(Array.isArray(response.data.fields) ? response.data.fields : []);
         }).catch((error) => {
