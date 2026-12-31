@@ -71,10 +71,20 @@ app.include_router(supervisor_router)
 
 @app.on_event("startup")
 def apply_database_migrations():
-    """Apply pending Alembic migrations before serving requests."""
+    """Apply pending migrations without taking the API offline on failure."""
+    import logging
+
+    logger = logging.getLogger("grievsathi.migrations")
     backend_dir = Path(__file__).resolve().parent.parent
     alembic_config = Config(str(backend_dir / "alembic.ini"))
-    command.upgrade(alembic_config, "head")
+    try:
+        command.upgrade(alembic_config, "head")
+        logger.info("Database migrations are up to date.")
+    except Exception:
+        logger.exception(
+            "Database migration failed during startup. "
+            "Continuing with the existing schema; pending migration must be fixed."
+        )
 
 
 @app.get("/")
